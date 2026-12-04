@@ -1,0 +1,25 @@
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# Conjunto explicito de reglas: el default de ruff cambia entre versiones y
+# hacia que el CI se rompa al actualizar ruff. Con la lista fija, el resultado
+# es el mismo en local y en GitHub Actions.
+select = [
+    "E",    # pycodestyle (errores)
+    "W",    # pycodestyle (warnings)
+    "F",    # pyflakes
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Los imports de los modulos locales van despues de ajustar sys.path.
+"mcp/*/tests/*" = ["E402"]
+"mcp/*/server.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "mcp/scriptio/tests",
+    "mcp/ywriter-mcp/tests",
+    "mcp/trelby-mcp/tests",
+]

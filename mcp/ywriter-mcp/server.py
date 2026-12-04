@@ -64,12 +64,19 @@ def _commit(
 
 @mcp.tool()
 def yw_project_info(path: str) -> dict:
-    """Metadatos del proyecto yWriter: titulo, autor, numero de escenas, capitulos y volumen de texto."""
+    """Metadatos del proyecto yWriter.
+
+    Titulo, autor, numero de escenas, capitulos y volumen de texto.
+    """
     return _load(path).project_info()
 
 
 @mcp.tool()
-def yw_list_scenes(path: str, chapter_id: str | None = None, status: str | None = None) -> list[dict]:
+def yw_list_scenes(
+    path: str,
+    chapter_id: str | None = None,
+    status: str | None = None,
+) -> list[dict]:
     """Lista las escenas del proyecto; opcionalmente filtra por capitulo o por estado."""
     scenes = _load(path).scenes()
     if chapter_id is not None:
@@ -106,7 +113,10 @@ def yw_list_locations(path: str) -> list[dict]:
 
 @mcp.tool()
 def yw_search(path: str, query: str, scope: str = "all") -> list[dict]:
-    """Busca un texto en escenas, personajes y localizaciones. scope: all, title, desc, notes, content, character, location."""
+    """Busca un texto en escenas, personajes y localizaciones.
+
+    scope: all, title, desc, notes, content, character, location.
+    """
     return _load(path).search(query, scope)
 
 
@@ -170,7 +180,12 @@ def yw_create_scene(
 
 
 @mcp.tool()
-def yw_update_chapter(path: str, chapter_id: str, title: str | None = None, desc: str | None = None) -> dict:
+def yw_update_chapter(
+    path: str,
+    chapter_id: str,
+    title: str | None = None,
+    desc: str | None = None,
+) -> dict:
     """Actualiza el titulo o la descripcion de un capitulo."""
     project = _load(path)
     result = project.update_chapter(chapter_id, title=title, desc=desc)

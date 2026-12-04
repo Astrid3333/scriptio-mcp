@@ -63,7 +63,13 @@ class ScriptLine:
         return LT_CHARS.get(self.lt, "action")
 
     def as_dict(self) -> dict:
-        return {"lb": self.lb, "lb_type": self.lb_name, "lt": self.lt, "lt_type": self.lt_name, "text": self.text}
+        return {
+            "lb": self.lb,
+            "lb_type": self.lb_name,
+            "lt": self.lt,
+            "lt_type": self.lt_name,
+            "text": self.text,
+        }
 
 
 @dataclass
@@ -178,10 +184,16 @@ class TrelbyScript:
             lb, lt = raw_line[0], raw_line[1]
             text = raw_line[2:]
             if lb not in LB_CHARS:
-                self.warnings.append(f"Linea {number}: salto de linea desconocido {lb!r}, se trata como espacio.")
+                self.warnings.append(
+                    f"Linea {number}: salto de linea desconocido {lb!r}, "
+                    "se trata como espacio."
+                )
                 lb = ">"
             if lt not in LT_CHARS:
-                self.warnings.append(f"Linea {number}: tipo de linea desconocido {lt!r}, se trata como accion.")
+                self.warnings.append(
+                    f"Linea {number}: tipo de linea desconocido {lt!r}, "
+                    "se trata como accion."
+                )
                 lt = "."
             if current and current[0].lt != lt:
                 raise TrelbyError(

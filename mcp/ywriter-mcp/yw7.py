@@ -254,7 +254,11 @@ class Yw7Project:
                 if isinstance(child.tag, str):
                     etree.SubElement(new, child.tag)
             lead = reference.text or ""
-            close_indent = _line_indent(children[-1].tail) if children else _line_indent(parent.tail)
+            close_indent = (
+                _line_indent(children[-1].tail)
+                if children
+                else _line_indent(parent.tail)
+            )
         elif children:
             lead = children[0].text or ""
             close_indent = _line_indent(children[-1].tail)

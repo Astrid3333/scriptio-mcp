@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Suite con fixtures incluidos en el repo: no necesita red ni las
+  # aplicaciones originales. Es la que corta el CI rapido.
+  tests:
+    name: Tests (pytest) y ruff
+    # Runner fijado (no ubuntu-latest): el ultimo_latest cambio a una imagen
+    # mas nueva y hace el CI dependiente de la version de la imagen.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt -r requirements.txt
+
+      - name: Pytest
+        run: python -m pytest mcp/scriptio/tests mcp/ywriter-mcp/tests mcp/trelby-mcp/tests -q
+
+      - name: Ruff
+        run: python -m ruff check mcp tools
+
+  # Verificacion cruzada contra los lectores REALES de las aplicaciones.
+  # Descarga PyWriter y Trelby, asi que necesita red: por eso va en un job
+  # aparte y no bloquea la suite rapida.
+  #
+  # Con --strict el job FALLA si la referencia no se pudo ejecutar. Un job que
+  # se salta en silencio no verifica nada.
+  crosscheck:
+    name: Verificacion cruzada (PyWriter / Trelby)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-tk
+
+      - name: Instalar dependencias de Python
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Verificacion cruzada contra PyWriter
+        run: python tools/ywriter_crosscheck.py --strict
+
+      - name: Verificacion cruzada contra Trelby
+        run: python tools/trelby_crosscheck.py --strict
+
+  # Handshake MCP real por stdio: comprueba que los dos servidores arrancan y
+  # anuncian el numero de tools esperado.
+  handshake:
+    name: Handshake MCP por stdio
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Handshake de ywriter-mcp (14 tools)
+        run: |
+          python tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp > probe-ywriter.json
+          python - <<'PY'
+          import json
+          data = json.load(open("probe-ywriter.json"))
+          assert data["initialize"], data
+          assert data["tools_count"] == 14, data["tools_count"]
+          print("ywriter-mcp:", data["tools_count"], "tools")
+          PY
+
+      - name: Handshake de trelby-mcp (13 tools)
+        run: |
+          python tools/mcp_probe.py --command "python3 server.py" --cwd mcp/trelby-mcp > probe-trelby.json
+          python - <<'PY'
+          import json
+          data = json.load(open("probe-trelby.json"))
+          assert data["initialize"], data
+          assert data["tools_count"] == 13, data["tools_count"]
+          print("trelby-mcp:", data["tools_count"], "tools")
+          PY

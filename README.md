@@ -1,0 +1,172 @@
+# Scriptio MCP — servidores MCP para yWriter 7 y Trelby
+
+Dos servidores MCP propios (FastMCP, stdio) que leen y editan guiones
+**sin abrir la aplicación gráfica** y **sin Wine**:
+
+- **`mcp/ywriter-mcp/`** — proyectos yWriter 7 (`.yw7`).
+- **`mcp/trelby-mcp/`** — guiones Trelby (`.trelby`).
+- **`mcp/scriptio/safety.py`** — capa de seguridad compartida por ambos.
+
+El punto de partida es que un MCP de guion no debe *escribir* en el archivo de
+la aplicación: por eso toda escritura pasa por precondiciones → respaldo →
+escritura atómica, y los parsers se validan contra los **lectores reales**
+(PyWriter y el propio Trelby), no solo contra tests propios.
+
+## Instalación
+
+```bash
+git clone https://github.com/Astrid3333/scriptio-mcp.git
+cd scriptio-mcp
+python3 -m pip install mcp lxml          # o un venv con esas dos
+```
+
+Requiere Python 3.11+ con el SDK oficial `mcp` y `lxml`.
+
+## Registro en un cliente MCP
+
+En Claude Desktop / OpenCode / cualquier cliente que hable MCP por stdio:
+
+```json
+{
+  "mcpServers": {
+    "ywriter": {
+      "command": "/ruta/a/scriptio-mcp/mcp/ywriter-mcp/run_server.sh"
+    },
+    "trelby": {
+      "command": "/ruta/a/scriptio-mcp/mcp/trelby-mcp/run_server.sh"
+    }
+  }
+}
+```
+
+`run_server.sh` fija `PYTHONPATH` a `$PWD:$PWD/..` (para que `scriptio` se
+importe) y admite `YWRITER_MCP_PYTHON` / `TRELBY_MCP_PYTHON` para elegir
+intérprete.
+
+## Herramientas
+
+### `ywriter-mcp` (14)
+
+| Lectura | Escritura |
+|---|---|
+| `yw_project_info`, `yw_list_scenes`, `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`, `yw_list_locations`, `yw_search` | `yw_update_scene`, `yw_append_scene`, `yw_create_scene`, `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene` |
+
+### `trelby-mcp` (13)
+
+| Lectura | Escritura |
+|---|---|
+| `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
+
+**Nota de tipos**: algunos clientes MCP serializan los números como texto. En
+`ywriter`, `scene_id` debe enviarse como **string** (`"1"`); con `int` el SDK
+rechaza la llamada antes de llegar al handler.
+
+## Seguridad de escritura
+
+Toda escritura pasa por `_commit()` en `mcp/scriptio/safety.py`:
+
+1. `resolve_script()` exige que el archivo exista y tenga la extensión esperada
+   (`.yw7` o `.trelby`; no se acepta `.yw5`).
+2. `check_edit_preconditions()` rechaza la escritura si:
+   - el archivo está abierto por algún proceso (handles en `/proc/<pid>/fd`),
+   - hay lockfiles conocidos junto al proyecto (`.~lock.X#`, `.X.lock`,
+     `X.yw7.lock`, `X.yw7.lck`, `<proyecto>_data/.yWriter.lock`, …),
+   - la aplicación está en marcha (se busca el nombre de proceso en
+     `/proc/*/comm`),
+   - el archivo se modificó hace menos de `GUIONES_RECENT_MTIME_SECONDS`
+     (15 s por defecto), como señal de que la app está guardando.
+3. `make_backup()` copia el original a `GUIONES_BACKUP_DIR`
+   (`~/guiones/respaldos`) con sello `YYYYMMDD-HHMMSS`, más sufijo `-N` si
+   hay colisión.
+4. `atomic_write_bytes()` escribe a un temporal, hace `fsync` y `os.replace`.
+
+**Limitación honesta**: en Linux la detección de "aplicación abierta" es
+heurística (handles, lockfiles, nombre de proceso, mtime reciente). No es una
+prueba de que yWriter/Trelby estén cerrados. Por eso el respaldo existe
+siempre: es la red de seguridad real.
+
+## Formato `.yw7`
+
+- XML plano, leído con `lxml` (`strip_cdata=False`, `remove_blank_text=False`)
+  conservando CDATA, sangrías y saltos de línea originales.
+- `to_bytes()` devuelve los bytes **idénticos** al original si no hubo cambios
+  (verificado en 35 proyectos `.yw7` con finales de línea mixtos, BOM y sin
+  BOM, tabs y espacios, y CDATA por instancia).
+- Como lxml normaliza CRLF → LF, el final de línea se reaplica con un merge
+  por líneas (`difflib.SequenceMatcher`): los bloques intactos se copian byte a
+  byte del original y los modificados usan el final de línea estructural.
+- El estilo de las etiquetas vacías (`<X/>`, `<X />`, `<X></X>`) se detecta por
+  etiqueta y se restaura al serializar.
+- `ITEMS`, `PROJECTVARS` y `PROJECTEXPS` son secciones que yWriter escribe
+  siempre y **PyWriter las recorre sin comprobar que existan**: si faltan,
+  PyWriter falla con `TypeError: 'NoneType' object is not iterable`. No se
+  inyectan automáticamente (rompería el round-trip byte-idéntico); se
+  reportan en `project_info()["missing_sections"]`.
+
+## Formato `.trelby`
+
+- UTF-8 con BOM. Cabecera `#Version 3`, secciones `#Begin-X `/`#End-X `,
+  directivas `#Title-String`, `#Header-String`, `#Header-Empty-Lines N` y
+  `#Start-Script ` (con espacio final). El cuerpo son líneas
+  `<lbchar><ltchar><texto>` terminadas en `\n`.
+- Saltos: `>` espacio, `+` dos espacios, `&` nada, `|` forzado, `.` fin de
+  elemento. Tipos: `\` escena, `.` acción, `_` personaje, `:` diálogo,
+  `(` paréntesis, `/` transición, `=` plano, `%` nota, `@` salto de acto.
+- **Gramática validada al cargar** (Trelby la impone y rechaza el archivo):
+  todas las líneas de un elemento deben compartir tipo, y la última línea del
+  guion debe llevar el salto `.` final.
+- La cabecera se conserva verbatim; solo se reconstruye el cuerpo.
+- `Element.text` une las líneas con `\n` (estructura del archivo) y
+  `Element.rendered` las une como lo muestra Trelby.
+
+## Verificación
+
+### Tests (45, sin depender de red)
+
+Cada suite lleva su propio fixture en `tests/fixtures/`:
+
+```bash
+python3 -m pytest mcp/scriptio/tests mcp/ywriter-mcp/tests mcp/trelby-mcp/tests -q
+```
+
+### Verificación cruzada contra las aplicaciones reales
+
+```bash
+python3 tools/ywriter_crosscheck.py --strict
+python3 tools/trelby_crosscheck.py --strict
+```
+
+Los scripts se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de
+PyWriter y de Trelby 2.4.16.2, más un venv con `lxml` y `reportlab`):
+
+- `ywriter_crosscheck.py` usa `pywriter.yw.yw7_file.Yw7File` y compara título,
+  autor, escenas, capítulos, personajes y localizaciones. Resultado: **59
+  escenas, 36 capítulos y 12 personajes coinciden** en el corpus de PyWriter.
+- `trelby_crosscheck.py` ejecuta `trelby.screenplay` con un stub de `wx` (la
+  app es gráfica) y compara elemento a elemento. Resultado: **316 elementos
+  coinciden**; la única diferencia admisible es el AllCaps de visualización que
+  Trelby aplica a los encabezados de escena.
+
+Con `--strict`, si la referencia no está disponible el script **falla** en vez
+de omitirse en silencio.
+
+### Sonda MCP
+
+`tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
+`ywriter-mcp` (14 tools) y `trelby-mcp` (13 tools).
+
+```bash
+python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp
+```
+
+## Documentación
+
+`docs/scriptio-mcp.md` recoge el detalle del formato, la semántica de
+sangría, los errores reales encontrados y corregidos, y las decisiones de
+diseño.
+
+## Licencia
+
+MIT. Las aplicaciones y formatos de terceros (yWriter, Trelby, PyWriter) son
+propiedad de sus autores; este proyecto no los distribuye, solo los usa como
+referencia de verificación.

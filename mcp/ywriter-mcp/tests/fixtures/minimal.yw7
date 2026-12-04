@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<YWRITER7>
+	<PROJECT>
+		<Ver>7</Ver>
+		<Title><![CDATA[Guion de prueba]]></Title>
+		<AuthorName><![CDATA[Autora de prueba]]></AuthorName>
+		<Desc><![CDATA[Proyecto minimo para las pruebas.]]></Desc>
+	</PROJECT>
+	<PROJECTNOTES>
+		<PROJECTNOTE>
+			<ID>1</ID>
+			<Title><![CDATA[Nota general]]></Title>
+			<Desc><![CDATA[Nota de prueba.]]></Desc>
+			<SortOrder>1</SortOrder>
+		</PROJECTNOTE>
+	</PROJECTNOTES>
+	<CHAPTERS>
+	<CHAPTER>
+		<ID>1</ID>
+		<Title><![CDATA[Capitulo 1]]></Title>
+		<SortOrder>1</SortOrder>
+		<Type>0</Type>
+		<Scenes>
+			<ScID>1</ScID>
+			<ScID>2</ScID>
+		</Scenes>
+	</CHAPTER>
+	</CHAPTERS>
+	<PROJECTVARS>
+	</PROJECTVARS>
+	<PROJECTEXPS>
+	</PROJECTEXPS>
+	<SCENES>
+	<SCENE>
+		<ID>1</ID>
+		<Title><![CDATA[INT. HABITACION - DIA]]></Title>
+		<Desc><![CDATA[Descripcion de la escena 1.]]></Desc>
+		<Notes><![CDATA[]]></Notes>
+		<BelongsToChID>1</BelongsToChID>
+		<Status>1</Status>
+		<WordCount>8</WordCount>
+		<LetterCount>48</LetterCount>
+		<Characters>
+			<CharID>1</CharID>
+		</Characters>
+		<Locations>
+			<LocID>1</LocID>
+		</Locations>
+		<Items>
+		</Items>
+		<SceneContent><![CDATA[Una habitacion vacia. Solo un escritorio y una silla.]]></SceneContent>
+	</SCENE>
+	<SCENE>
+		<ID>2</ID>
+		<Title><![CDATA[INT. PASILLO - CONTINUACION]]></Title>
+		<Desc><![CDATA[Descripcion de la escena 2.]]></Desc>
+		<Notes><![CDATA[]]></Notes>
+		<BelongsToChID>1</BelongsToChID>
+		<Status>1</Status>
+		<WordCount>8</WordCount>
+		<LetterCount>48</LetterCount>
+		<Characters>
+			<CharID>2</CharID>
+		</Characters>
+		<Items>
+		</Items>
+		<SceneContent><![CDATA[Una habitacion vacia. Solo un escritorio y una silla.]]></SceneContent>
+	</SCENE>
+	</SCENES>
+	<ITEMS>
+	</ITEMS>
+	<CHARACTERS>
+	<CHARACTER>
+		<ID>1</ID>
+		<Title><![CDATA[ANA]]></Title>
+		<SortOrder>1</SortOrder>
+		<AKA><![CDATA[]]></AKA>
+		<Bio><![CDATA[Bio de Ana.]]></Bio>
+		<FullName><![CDATA[Ana Torres]]></FullName>
+	</CHARACTER>
+	<CHARACTER>
+		<ID>2</ID>
+		<Title><![CDATA[BRUNO]]></Title>
+		<SortOrder>2</SortOrder>
+		<AKA><![CDATA[]]></AKA>
+		<Bio><![CDATA[Bio de Bruno.]]></Bio>
+		<FullName><![CDATA[Bruno Diaz]]></FullName>
+	</CHARACTER>
+	</CHARACTERS>
+	<LOCATIONS>
+	<LOCATION>
+		<ID>1</ID>
+		<Title><![CDATA[HABITACION]]></Title>
+		<Desc><![CDATA[Una habitacion vacia.]]></Desc>
+		<SortOrder>1</SortOrder>
+	</LOCATION>
+	</LOCATIONS>
+</YWRITER7>

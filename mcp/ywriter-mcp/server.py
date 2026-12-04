@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Servidor MCP para leer y editar proyectos yWriter 7 (.yw7).
+
+Herramientas de solo lectura:
+    yw_project_info, yw_list_scenes, yw_read_scene, yw_list_chapters,
+    yw_list_characters, yw_list_locations, yw_search
+
+Herramientas de escritura (crean respaldo fechado antes de tocar el archivo y
+se niegan a escribir si el proyecto esta abierto o acaba de ser modificado):
+    yw_update_scene, yw_append_scene, yw_create_scene, yw_update_chapter,
+    yw_set_scene_status, yw_set_scene_characters, yw_delete_scene
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from mcp.server.fastmcp import FastMCP
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scriptio import safety  # noqa: E402
+from yw7 import Yw7Error, Yw7Project  # noqa: E402
+
+mcp = FastMCP(
+    "ywriter-mcp",
+    instructions=(
+        "Lee y edita guiones de yWriter 7 (.yw7). Toda escritura crea un "
+        "respaldo fechado en ~/guiones/respaldos y se rechaza si el proyecto "
+        "esta abierto en yWriter."
+    ),
+)
+
+EXTENSIONS = (".yw7",)
+APP_NAMES = ("yWriter",)
+
+
+def _load(path: str) -> Yw7Project:
+    resolved = safety.resolve_script(path, EXTENSIONS)
+    return Yw7Project.load(resolved)
+
+
+def _commit(
+    path: str,
+    project: Yw7Project,
+    result: dict,
+) -> dict:
+    """Respaldar y escribir de forma atomica."""
+    pre = safety.check_edit_preconditions(project.path, APP_NAMES)
+    if not pre.ok:
+        raise Yw7Error(
+            "Escritura cancelada. Motivos:\n- " + "\n- ".join(pre.problems)
+        )
+    data = project.to_bytes()
+    backup = safety.make_backup(project.path)
+    safety.atomic_write_bytes(project.path, data)
+    out = {"ok": True, "path": str(project.path), "backup": str(backup)}
+    out.update(result)
+    return out
+
+
+# --------------------------------------------------------------- solo lectura
+
+
+@mcp.tool()
+def yw_project_info(path: str) -> dict:
+    """Metadatos del proyecto yWriter: titulo, autor, numero de escenas, capitulos y volumen de texto."""
+    return _load(path).project_info()
+
+
+@mcp.tool()
+def yw_list_scenes(path: str, chapter_id: str | None = None, status: str | None = None) -> list[dict]:
+    """Lista las escenas del proyecto; opcionalmente filtra por capitulo o por estado."""
+    scenes = _load(path).scenes()
+    if chapter_id is not None:
+        scenes = [s for s in scenes if s.chapter_id == str(chapter_id)]
+    if status is not None:
+        wanted = status.lower()
+        scenes = [s for s in scenes if s.status.lower() == wanted]
+    return [s.as_dict() for s in scenes]
+
+
+@mcp.tool()
+def yw_read_scene(path: str, scene_id: str) -> dict:
+    """Devuelve todos los datos de una escena, incluido el texto del guion."""
+    return _load(path).scene(scene_id).as_dict(include_content=True)
+
+
+@mcp.tool()
+def yw_list_chapters(path: str) -> list[dict]:
+    """Lista los capitulos y partes del proyecto con sus escenas asociadas."""
+    return [c.as_dict() for c in _load(path).chapters()]
+
+
+@mcp.tool()
+def yw_list_characters(path: str) -> list[dict]:
+    """Lista los personajes del proyecto."""
+    return [c.as_dict() for c in _load(path).characters()]
+
+
+@mcp.tool()
+def yw_list_locations(path: str) -> list[dict]:
+    """Lista las localizaciones del proyecto."""
+    return [loc.as_dict() for loc in _load(path).locations()]
+
+
+@mcp.tool()
+def yw_search(path: str, query: str, scope: str = "all") -> list[dict]:
+    """Busca un texto en escenas, personajes y localizaciones. scope: all, title, desc, notes, content, character, location."""
+    return _load(path).search(query, scope)
+
+
+# ------------------------------------------------------------------- escritura
+
+
+@mcp.tool()
+def yw_update_scene(
+    path: str,
+    scene_id: str,
+    title: str | None = None,
+    desc: str | None = None,
+    notes: str | None = None,
+    content: str | None = None,
+    status: str | None = None,
+    chapter_id: str | None = None,
+) -> dict:
+    """Actualiza campos de una escena. Solo se modifican los campos indicados (None = no tocar)."""
+    project = _load(path)
+    result = project.update_scene(
+        scene_id,
+        title=title,
+        desc=desc,
+        notes=notes,
+        content=content,
+        status=status,
+        chapter_id=chapter_id,
+    )
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_append_scene(path: str, scene_id: str, text: str, separator: str = "\n\n") -> dict:
+    """Anade texto al final del guion de una escena."""
+    project = _load(path)
+    result = project.append_scene_content(scene_id, text, separator)
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_create_scene(
+    path: str,
+    title: str,
+    content: str = "",
+    chapter_id: str | None = None,
+    desc: str = "",
+    status: str = "",
+    after_scene_id: str | None = None,
+) -> dict:
+    """Crea una escena nueva al final del proyecto (o justo despues de after_scene_id)."""
+    project = _load(path)
+    result = project.create_scene(
+        title,
+        content=content,
+        chapter_id=chapter_id,
+        desc=desc,
+        status=status,
+        after_scene_id=after_scene_id,
+    )
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_update_chapter(path: str, chapter_id: str, title: str | None = None, desc: str | None = None) -> dict:
+    """Actualiza el titulo o la descripcion de un capitulo."""
+    project = _load(path)
+    result = project.update_chapter(chapter_id, title=title, desc=desc)
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_set_scene_status(path: str, scene_id: str, status: str) -> dict:
+    """Cambia el estado de una escena (Not Started, Draft, Revised, Proofed, Done)."""
+    project = _load(path)
+    result = project.update_scene(scene_id, status=status)
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_set_scene_characters(path: str, scene_id: str, character_ids: list[str]) -> dict:
+    """Fija la lista de personajes que aparecen en una escena."""
+    project = _load(path)
+    result = project.set_scene_characters(scene_id, character_ids)
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_delete_scene(path: str, scene_id: str) -> dict:
+    """Elimina una escena del proyecto y la quita de su capitulo."""
+    project = _load(path)
+    result = project.delete_scene(scene_id)
+    return _commit(path, project, result)
+
+
+if __name__ == "__main__":
+    mcp.run()

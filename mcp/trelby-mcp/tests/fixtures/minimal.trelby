@@ -1,0 +1,21 @@
+﻿#Version 3
+#Begin-Auto-Completion 
+AutoCompletion/Scene/Enabled:True
+AutoCompletion/Scene/Items:0
+AutoCompletion/Character/Enabled:True
+AutoCompletion/Character/Items:0
+#End-Auto-Completion 
+#Title-String 0.000000,80.000000,12,c,Courier,,GUION DE PRUEBA
+#Header-String 1,0,r,,${PAGE}.
+#Header-Empty-Lines 1
+#Start-Script 
+..FADE IN:
+>.Una habitacion vacia.
+..Solo un escritorio y una silla.
+.\INT. HABITACION - DIA
+..La camara sigue vacia.
+._ANA
+>:No hay nadie aqui.
+.:Deberia haberlo.
+.(pausa)
+..Corte a:

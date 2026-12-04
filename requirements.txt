@@ -1,0 +1,9 @@
+# Dependencias de ejecucion de los servidores MCP.
+#
+# mcp: SDK oficial de Model Context Protocol (FastMCP).
+#     Techo en <2: la API de bajo nivel cambio en 2.x y el arranque de
+#     FastMCP con este techo es lo verificado.
+# lxml: parser XML con conservacion de CDATA, BOM y finales de linea, que es
+#     lo que necesita el round-trip byte-identico de los .yw7.
+mcp>=1.0,<2
+lxml>=4.9

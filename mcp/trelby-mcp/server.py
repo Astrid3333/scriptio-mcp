@@ -1,0 +1,172 @@
+"""Servidor MCP para leer y editar guiones Trelby (.trelby).
+
+Herramientas de solo lectura:
+  tr_info, tr_read_screenplay, tr_list_scenes, tr_read_scene,
+  tr_scene_content, tr_list_characters, tr_search, tr_get_config
+
+Herramientas de escritura (respaldan el archivo antes de tocarlo):
+  tr_set_scene_heading, tr_update_element, tr_append_element,
+  tr_insert_scene, tr_delete_element
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from mcp.server.fastmcp import FastMCP
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scriptio.safety import (  # noqa: E402
+    ScriptSafetyError,
+    atomic_write_bytes,
+    check_edit_preconditions,
+    make_backup,
+    resolve_script,
+)
+from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
+
+mcp = FastMCP(
+    "trelby-mcp",
+    instructions=(
+        "Lee y edita guiones Trelby (.trelby). "
+        "Las escrituras requieren que Trelby este cerrado y guardan un respaldo automatico."
+    ),
+)
+
+EXTENSIONS = (".trelby",)
+APP_NAMES = ("Trelby",)
+
+
+def _load(path: str) -> TrelbyScript:
+    resolved = resolve_script(path, EXTENSIONS)
+    return TrelbyScript.load(resolved)
+
+
+def _commit(script: TrelbyScript) -> dict:
+    check_edit_preconditions(script.path, APP_NAMES)
+    backup = make_backup(script.path)
+    atomic_write_bytes(script.path, script.to_bytes())
+    return {"ok": True, "path": str(script.path), "backup": str(backup)}
+
+
+@mcp.tool()
+def tr_info(path: str) -> dict:
+    """Informacion general del guion: version, numero de escenas, tipos de elemento."""
+    return _load(path).info()
+
+
+@mcp.tool()
+def tr_read_screenplay(path: str, limit: int = 0) -> dict:
+    """Devuelve todos los elementos del guion (escena, accion, dialogo...)."""
+    script = _load(path)
+    elements = script.elements
+    if limit and limit > 0:
+        elements = elements[:limit]
+    return {
+        "path": str(script.path),
+        "element_count": len(script.elements),
+        "elements": [element.as_dict() for element in elements],
+    }
+
+
+@mcp.tool()
+def tr_list_scenes(path: str) -> list[dict]:
+    """Lista las escenas con su numero y encabezado."""
+    return _load(path).list_scenes()
+
+
+@mcp.tool()
+def tr_read_scene(path: str, scene_number: int) -> dict:
+    """Devuelve el elemento de una escena por su numero."""
+    return _load(path).read_scene(scene_number)
+
+
+@mcp.tool()
+def tr_scene_content(path: str, scene_number: int) -> dict:
+    """Devuelve una escena con todos los elementos que la siguen hasta la siguiente escena."""
+    return _load(path).scene_content(scene_number)
+
+
+@mcp.tool()
+def tr_list_characters(path: str) -> list[dict]:
+    """Lista los personajes que hablan y cuantas veces."""
+    return _load(path).list_characters()
+
+
+@mcp.tool()
+def tr_search(path: str, query: str, element_type: str = "") -> list[dict]:
+    """Busca texto en el guion. element_type opcional: scene, action, dialogue..."""
+    return _load(path).search(query, element_type or None)
+
+
+@mcp.tool()
+def tr_get_config(path: str) -> dict:
+    """Devuelve las secciones de configuracion del archivo (font, margenes, autocompletado...)."""
+    return _load(path).config()
+
+
+@mcp.tool()
+def tr_set_scene_heading(path: str, scene_number: int, heading: str) -> dict:
+    """Cambia el encabezado de una escena."""
+    script = _load(path)
+    result = script.set_scene_heading(scene_number, heading)
+    result.update(_commit(script))
+    return result
+
+
+@mcp.tool()
+def tr_update_element(path: str, element_index: int, lines: list[str]) -> dict:
+    """Reemplaza el texto de un elemento (mismo tipo de linea) por las lineas dadas."""
+    script = _load(path)
+    result = script.update_element(element_index, list(lines))
+    result.update(_commit(script))
+    return result
+
+
+@mcp.tool()
+def tr_append_element(
+    path: str,
+    element_index: int,
+    text: str,
+    element_type: str = "action",
+    after: bool = True,
+) -> dict:
+    """Anade un elemento nuevo despues (o antes) de un elemento existente."""
+    script = _load(path)
+    result = script.append_element(element_index, text, element_type, after)
+    result.update(_commit(script))
+    return result
+
+
+@mcp.tool()
+def tr_insert_scene(
+    path: str,
+    heading: str,
+    body: str = "",
+    after_scene_number: int = 0,
+    element_type: str = "action",
+) -> dict:
+    """Inserta una escena nueva. after_scene_number=0 la anade al final."""
+    script = _load(path)
+    after = None if not after_scene_number else after_scene_number
+    result = script.insert_scene(after, heading, body, element_type)
+    result.update(_commit(script))
+    return result
+
+
+@mcp.tool()
+def tr_delete_element(path: str, element_index: int) -> dict:
+    """Elimina un elemento del guion."""
+    script = _load(path)
+    result = script.delete_element(element_index)
+    result.update(_commit(script))
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        mcp.run()
+    except (TrelbyError, ScriptSafetyError) as exc:  # pragma: no cover
+        print(f"trelby-mcp: {exc}", file=sys.stderr)
+        sys.exit(1)

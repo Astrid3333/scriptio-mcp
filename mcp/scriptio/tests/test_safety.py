@@ -112,7 +112,13 @@ class PreconditionTests(unittest.TestCase):
 
     def test_running_app_is_detected(self):
         os.utime(self.path, (0, 0))
-        pre = safety.check_edit_preconditions(self.path, ("python3",))
+        # El nombre del proceso en marcha se lee de /proc/<pid>/comm, que en
+        # Linux esta truncado a 15 caracteres. Se usa el comm real del propio
+        # proceso de test para no depender de como se llame el interprete
+        # (python3, python, python3.12...). El matching es por subcadena, asi
+        # que un comm truncado sigue encontrandose.
+        own_comm = Path("/proc/self/comm").read_text(encoding="utf-8").strip()
+        pre = safety.check_edit_preconditions(self.path, (own_comm,))
         self.assertFalse(pre.ok)
         self.assertTrue(any("en marcha" in p for p in pre.problems))
 

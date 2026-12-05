@@ -58,18 +58,25 @@ reacción, subtrama, campos libres) y `yw_stats` cuenta escenas, capítulos,
 personajes, palabras y páginas estimadas. La escena **no** guarda POV: se
 devuelve derivado del primer personaje y marcado como tal.
 
-### `trelby-mcp` (15)
+### `trelby-mcp` (16)
 
 | Lectura | Escritura |
 |---|---|
 | `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
-| `tr_stats`, `tr_export` | |
+| `tr_stats`, `tr_export`, `tr_import` | |
 
 `tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
 sin tocar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
 exportadores de Trelby 2.4 (verificación cruzada en CI). Trelby también
 exporta a PDF y RTF; aquí no se generan, porque dependen de su motor de
 paginado y de sus fuentes.
+
+`tr_import` convierte un guion Fountain, Final Draft (`.fdx`) o Celtx
+(`.celtx`) en un `.trelby` nuevo, con la configuración por defecto de Trelby
+(la cabecera sale de una plantilla que generó la propia aplicación). En
+Fountain, la portada (`Title`, `Author`, `Contact`) se importa como página de
+títulos. La importación coincide línea a línea con la de Trelby, incluida la
+portada, y Trelby relee sin cambios el `.trelby` generado.
 
 **Nota de tipos**: algunos clientes MCP serializan los números como texto. En
 `ywriter`, `scene_id` debe enviarse como **string** (`"1"`); con `int` el SDK
@@ -167,7 +174,7 @@ de omitirse en silencio.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (14 tools) y `trelby-mcp` (13 tools).
+`ywriter-mcp` (17 tools) y `trelby-mcp` (16 tools).
 
 ```bash
 python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp

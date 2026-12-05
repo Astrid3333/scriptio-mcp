@@ -3,7 +3,8 @@
 Herramientas de solo lectura:
   tr_info, tr_read_screenplay, tr_list_scenes, tr_read_scene,
   tr_scene_content, tr_list_characters, tr_search, tr_get_config, tr_stats,
-  tr_export (escribe una copia exportada, no toca el .trelby)
+  tr_export (escribe una copia exportada, no toca el .trelby),
+  tr_import (convierte fountain, fdx o celtx a un .trelby nuevo)
 
 Herramientas de escritura (respaldan el archivo antes de tocarlo):
   tr_set_scene_heading, tr_update_element, tr_append_element,
@@ -27,6 +28,7 @@ from scriptio.safety import (  # noqa: E402
 )
 from trelby_export import export_script  # noqa: E402
 from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
+from trelby_import import import_to_trelby  # noqa: E402
 
 mcp = FastMCP(
     "trelby-mcp",
@@ -129,6 +131,17 @@ def tr_export(path: str, fmt: str, output_path: str) -> dict:
     """
     script = _load(path)
     return export_script(script, fmt, output_path)
+
+
+@mcp.tool()
+def tr_import(source_path: str, fmt: str, output_path: str) -> dict:
+    """Convierte un guion Fountain, Final Draft (.fdx) o Celtx a .trelby.
+
+    Escribe un .trelby nuevo con la configuracion por defecto de Trelby y no
+    toca el archivo de origen. En Fountain, la portada (Title, Author,
+    Contact) se importa como pagina de titulos.
+    """
+    return import_to_trelby(source_path, fmt, output_path)
 
 
 @mcp.tool()

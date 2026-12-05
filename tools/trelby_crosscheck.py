@@ -150,6 +150,109 @@ TYPE_BY_CODE = {
     9: "act_break",
 }
 
+LB_BY_CODE = {1: ">", 2: "+", 3: "&", 4: "|", 5: "."}
+
+IMPORT_REFERENCE_SCRIPT = """
+import base64
+import json
+import sys
+from unittest import mock
+
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+
+wxMock = mock.Mock()
+wxMock.ID_OK = 1
+wxMock.Dialog.ShowModal.return_value = wxMock.ID_OK
+sys.modules["wx"] = wxMock
+
+import trelby.translations as translations
+
+translations.trelby_translations_load()
+
+import trelby.misc as misc
+
+misc.init(doWX=False)
+
+
+class FakeCheckBoxDlg:
+    '''Sustituye al dialogo de opciones con los valores por defecto.
+
+    El importador de Fountain pregunta al usuario si importa la portada, los
+    titulos como accion, el marcado Markdown y las secciones. Sin este
+    dialogo no habria forma de importar un Fountain de forma automatica; los
+    valores por defecto son los que usa Trelby cuando se acepta el dialogo.
+    '''
+
+    def __init__(self, parent, title, cbil1, descr1, btns1, cbil2=None,
+                 descr2=None, btns2=None):
+        self.cbil1 = cbil1
+
+    def ShowModal(self):
+        return 1
+
+    def Destroy(self):
+        pass
+
+
+misc.CheckBoxDlg = FakeCheckBoxDlg
+
+import trelby.myimport as myimport
+import trelby.screenplay as sp
+import trelby.config as config
+
+
+class FakeCfgGl:
+    honorSavedPos = False
+
+    def __init__(self):
+        self.cfg = config.Config()
+
+
+cfgGl = FakeCfgGl()
+out = {}
+for path, fmt in zip(sys.argv[3::2], sys.argv[4::2]):
+    if fmt == "celtx":
+        lines = myimport.importCeltx(path, mock.Mock())
+        pages = []
+    elif fmt == "fdx":
+        lines = myimport.importFDX(path, mock.Mock())
+        pages = []
+    else:
+        import trelby.titles as titles_mod
+
+        title_pages = titles_mod.Titles()
+        title_pages.addDefaults()
+        lines, pages = myimport.importFountain(path, mock.Mock(), title_pages.pages)
+
+    raw_lines = [[int(l.lt), l.lb, l.text] for l in lines]
+    elements = []
+    if lines:
+        screenplay = sp.Screenplay(cfgGl)
+        screenplay.lines = lines
+        screenplay.reformatAll()
+        elements = [[int(t), txt] for t, txt in screenplay.getElementsAsList()]
+
+    reloaded = []
+    generated = path + ".generated.trelby"
+    try:
+        raw = open(generated, "rb").read().decode("utf-8-sig")
+    except OSError:
+        raw = None
+    if raw:
+        sp2, _msgs = sp.Screenplay.load(raw, cfgGl)
+        sp2.reformatAll()
+        reloaded = [[int(t), txt] for t, txt in sp2.getElementsAsList()]
+
+    out[path] = {
+        "lines": raw_lines,
+        "pages": [[str(p) for p in page] for page in pages],
+        "elements": elements,
+        "reloaded": reloaded,
+    }
+print(json.dumps(out))
+"""
+
 REFERENCE_SCRIPT = """
 import base64
 import json
@@ -221,6 +324,157 @@ def trelby_reference(paths: list[Path], stub_dir: Path) -> dict | None:
         print(proc.stderr[-2000:])
         return None
     return json.loads(proc.stdout)
+
+
+def trelby_import_reference(
+    targets: list[tuple[Path, str]], stub_dir: Path
+) -> dict | None:
+    """Ejecuta los importadores reales de Trelby sobre los archivos dados."""
+    if not TRELPBY_SRC.is_dir() or not Path(TRELPBY_PYTHON).exists():
+        if not bootstrap():
+            print(
+                "AVISO: no hay codigo de Trelby o interprete con lxml/reportlab; "
+                "se omite la verificacion cruzada de importacion."
+            )
+            return None
+    stub = stub_dir / "wx"
+    stub.mkdir(parents=True, exist_ok=True)
+    (stub / "__init__.py").write_text(WX_STUB, encoding="utf-8")
+    args = []
+    for path, fmt in targets:
+        args.extend([str(path), fmt])
+    proc = subprocess.run(
+        [
+            TRELPBY_PYTHON,
+            "-c",
+            IMPORT_REFERENCE_SCRIPT,
+            str(stub.parent),
+            str(TRELPBY_SRC),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        print("AVISO: el importador de Trelby fallo:")
+        print(proc.stderr[-2000:])
+        return None
+    return json.loads(proc.stdout)
+
+
+def check_imports(tmp_dir: Path) -> int:
+    """Compara nuestros importadores con los de Trelby.
+
+    Para cada guion de entrada se compara linea a linea (tipo, salto y texto)
+    el resultado de la importacion, la portada en el caso de Fountain y los
+    elementos que Trelby lee de vuelta en el .trelby que generamos.
+    """
+    from trelby_export import export_fdx, export_fountain
+    from trelby_format import TrelbyScript
+    from trelby_import import build_trelby, import_script, lines_to_elements
+
+    failures = 0
+    work = tmp_dir / "imports"
+    work.mkdir(parents=True, exist_ok=True)
+    targets: list[tuple[Path, str]] = []
+
+    sample = TRELPBY_SRC / "trelby/sample.trelby"
+    if sample.exists():
+        script = TrelbyScript.load(sample)
+        fountain = work / "sample.fountain"
+        fountain.write_text(export_fountain(script), encoding="utf-8")
+        fdx = work / "sample.fdx"
+        fdx.write_bytes(export_fdx(script))
+        targets.append((fountain, "fountain"))
+        targets.append((fdx, "fdx"))
+
+    celtx = TRELPBY_SRC / "tests/fixtures/test.celtx"
+    if celtx.exists():
+        copied = work / "test.celtx"
+        copied.write_bytes(celtx.read_bytes())
+        targets.append((copied, "celtx"))
+
+    own_fountain = REPO / "mcp/trelby-mcp/tests/fixtures/import.fountain"
+    own_fdx = REPO / "mcp/trelby-mcp/tests/fixtures/import.fdx"
+    if own_fountain.exists():
+        copied = work / "import.fountain"
+        copied.write_bytes(own_fountain.read_bytes())
+        targets.append((copied, "fountain"))
+    if own_fdx.exists():
+        copied = work / "import.fdx"
+        copied.write_bytes(own_fdx.read_bytes())
+        targets.append((copied, "fdx"))
+
+    if not targets:
+        print("AVISO: no hay guiones de entrada para comparar la importacion.")
+        return 0
+
+    for path, fmt in targets:
+        lines, pages = import_script(path, fmt)
+        elements = lines_to_elements(lines)
+        generated = Path(str(path) + ".generated.trelby")
+        generated.write_bytes(build_trelby(elements, pages))
+
+    ref = trelby_import_reference(targets, tmp_dir)
+    if ref is None:
+        print("ERR: no se pudo ejecutar la importacion de referencia de Trelby.")
+        return 1
+
+    for path, fmt in targets:
+        key = str(path)
+        if key not in ref:
+            print(f"ERR {path.name}: Trelby no pudo importar el archivo")
+            failures += 1
+            continue
+        lines, pages = import_script(path, fmt)
+        ours = [(line.lt_name, line.lb, line.text) for line in lines]
+        theirs = [
+            (TYPE_BY_CODE[int(t)], LB_BY_CODE[int(lb)], txt)
+            for t, lb, txt in ref[key]["lines"]
+        ]
+        if ours != theirs:
+            index = next(
+                i for i in range(max(len(ours), len(theirs)))
+                if i >= len(ours) or i >= len(theirs) or ours[i] != theirs[i]
+            )
+            print(
+                f"ERR {path.name}: la importacion difiere en la linea {index}: "
+                f"trelby={theirs[index] if index < len(theirs) else None!r} "
+                f"nuestro={ours[index] if index < len(ours) else None!r}"
+            )
+            failures += 1
+            continue
+        if fmt == "fountain":
+            ours_pages = [
+                [item.to_line().replace("#Title-String ", "") for item in pages]
+            ]
+            if ours_pages != ref[key]["pages"]:
+                print(
+                    f"ERR {path.name}: la portada importada difiere de Trelby: "
+                    f"{ours_pages} != {ref[key]['pages']}"
+                )
+                failures += 1
+                continue
+        reloaded = [
+            (TYPE_BY_CODE[int(t)], txt) for t, txt in ref[key]["reloaded"]
+        ]
+        imported = [
+            (TYPE_BY_CODE[int(t)], txt) for t, txt in ref[key]["elements"]
+        ]
+        if reloaded != imported:
+            print(
+                f"ERR {path.name}: Trelby lee {len(reloaded)} elementos de nuestro "
+                f".trelby y {len(imported)} de su propia importacion"
+            )
+            failures += 1
+            continue
+        print(
+            f"OK  {path.name}: importacion {fmt} coincide con Trelby "
+            f"({len(ours)} lineas"
+            + (f", {len(pages)} titulos de portada" if fmt == "fountain" else "")
+            + f"); Trelby relee {len(reloaded)} elementos de nuestro .trelby"
+        )
+    return failures
 
 
 def main() -> int:
@@ -324,6 +578,7 @@ def main() -> int:
                 f"{pages} frente a {real_pages} de Trelby"
                 + "; exportaciones txt, html, fdx y fountain identicas"
             )
+        failures += check_imports(Path(tmp))
     return 1 if failures else 0
 
 

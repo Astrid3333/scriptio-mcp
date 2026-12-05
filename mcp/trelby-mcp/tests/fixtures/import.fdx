@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<FinalDraft DocumentType="Script" Template="No" Version="1">
+  <Content>
+    <Paragraph Type="Scene Heading">
+      <Text>INT. HABITACION - DIA</Text>
+    </Paragraph>
+    <Paragraph Type="Action">
+      <Text>Una habitacion vacia. Solo un escritorio y una silla.</Text>
+    </Paragraph>
+    <Paragraph Type="Character">
+      <Text>ANA</Text>
+    </Paragraph>
+    <Paragraph Type="Parenthetical">
+      <Text>(hablando sola)</Text>
+    </Paragraph>
+    <Paragraph Type="Dialogue">
+      <Text>Esto es una prueba.</Text>
+    </Paragraph>
+    <Paragraph Type="Transition">
+      <Text>CUT TO:</Text>
+    </Paragraph>
+    <Paragraph Type="Scene Heading">
+      <Text>EXT. CALLE - NOCHE</Text>
+    </Paragraph>
+    <Paragraph Type="Action">
+      <Text>Lluvia sobre el asfalto.</Text>
+    </Paragraph>
+  </Content>
+</FinalDraft>

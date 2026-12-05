@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from lxml import etree
@@ -28,8 +29,18 @@ from trelby_export import (  # noqa: E402
     export_text,
 )
 from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
+from trelby_import import (  # noqa: E402
+    build_trelby,
+    import_celtx,
+    import_fdx,
+    import_fountain,
+    import_to_trelby,
+    lines_to_elements,
+)
 
 FIXTURE = HERE / "fixtures" / "minimal.trelby"
+FIXTURE_FOUNTAIN = HERE / "fixtures" / "import.fountain"
+FIXTURE_FDX = HERE / "fixtures" / "import.fdx"
 EXTERNAL = Path(
     os.environ.get(
         "TRELPBY_SAMPLE",
@@ -267,6 +278,92 @@ class ExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             export_script(self.script, "html", str(Path(tmp) / "salida"))
         self.assertEqual(FIXTURE.read_bytes(), raw)
+
+
+class ImportTests(unittest.TestCase):
+    def test_fountain_import_classifies_elements(self):
+        lines, pages = import_fountain(FIXTURE_FOUNTAIN)
+        types = [line.lt_name for line in lines]
+        self.assertIn("scene", types)
+        self.assertIn("dialogue", types)
+        self.assertIn("character", types)
+        self.assertIn("parenthetical", types)
+        self.assertIn("transition", types)
+
+    def test_fountain_import_reads_the_title_page(self):
+        _, pages = import_fountain(FIXTURE_FOUNTAIN)
+        items = [page.items for page in pages]
+        self.assertIn(["GUION DE PRUEBA"], items)
+        self.assertIn(["by", "", "ANA"], items)
+
+    def test_fdx_import_classifies_elements(self):
+        lines = import_fdx(FIXTURE_FDX)
+        types = [line.lt_name for line in lines]
+        self.assertEqual(types[0], "scene")
+        self.assertEqual(types[1], "action")
+        self.assertEqual(types[2], "character")
+        self.assertEqual(types[4], "dialogue")
+
+    def test_celtx_import_reads_the_script_html(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            celtx = Path(tmp) / "guion.celtx"
+            with zipfile.ZipFile(celtx, "w") as archive:
+                archive.writestr(
+                    "script-abc.html",
+                    "<html><body>"
+                    '<p class="sceneheading">INT. CASA - DIA</p>'
+                    '<p class="action">Algo ocurre.</p>'
+                    '<p class="character">ANA</p>'
+                    '<p class="dialog">Hola.</p>'
+                    "</body></html>",
+                )
+            lines = import_celtx(celtx)
+        self.assertEqual(
+            [line.lt_name for line in lines],
+            ["scene", "action", "character", "dialogue"],
+        )
+
+    def test_import_rejects_unknown_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(TrelbyError):
+                import_to_trelby(FIXTURE_FDX, "docx", str(Path(tmp) / "salida"))
+
+    def test_import_writes_a_readable_trelby(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "salida.trelby"
+            result = import_to_trelby(FIXTURE_FOUNTAIN, "fountain", str(target))
+            self.assertEqual(result["elements"], 10)
+            self.assertEqual(result["title_strings"], 3)
+            self.assertTrue(target.exists())
+            script = TrelbyScript.load(target)
+            self.assertEqual(len(script.elements), 10)
+            self.assertEqual(script.elements[0].type, "action")
+            self.assertEqual(script.elements[1].type, "scene")
+
+    def test_imported_file_keeps_the_title_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "salida.trelby"
+            import_to_trelby(FIXTURE_FOUNTAIN, "fountain", str(target))
+            raw = target.read_text(encoding="utf-8")
+        self.assertIn("#Title-String", raw)
+        self.assertIn("GUION DE PRUEBA", raw)
+
+    def test_import_does_not_touch_the_source_file(self):
+        raw = FIXTURE_FOUNTAIN.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            import_to_trelby(FIXTURE_FOUNTAIN, "fountain", str(Path(tmp) / "salida"))
+        self.assertEqual(FIXTURE_FOUNTAIN.read_bytes(), raw)
+
+    def test_lines_to_elements_closes_the_last_element(self):
+        lines = import_fdx(FIXTURE_FDX)
+        elements = lines_to_elements(lines)
+        self.assertTrue(all(element[-1].lb == "." for element in elements))
+
+    def test_build_trelby_uses_the_template_header(self):
+        elements = lines_to_elements(import_fdx(FIXTURE_FDX))
+        data = build_trelby(elements)
+        self.assertTrue(data.startswith(b"\xef\xbb\xbf#Version 3"))
+        self.assertIn(b"#Start-Script \n", data)
 
 
 if __name__ == "__main__":

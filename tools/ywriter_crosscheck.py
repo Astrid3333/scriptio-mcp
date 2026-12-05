@@ -81,6 +81,10 @@ for path in sys.argv[2:]:
                     "content": scn.sceneContent,
                     "characters": sorted(scn.characters or []),
                     "locations": sorted(scn.locations or []),
+                    "goal": scn.goal,
+                    "conflict": scn.conflict,
+                    "outcome": scn.outcome,
+                    "tags": sorted(scn.tags or []),
                 }
                 for sid, scn in novel.scenes.items()
             },
@@ -193,6 +197,10 @@ def main() -> int:
                     "content": s.content,
                     "characters": sorted(s.character_ids),
                     "locations": sorted(s.location_ids),
+                    "goal": s.goal,
+                    "conflict": s.conflict,
+                    "outcome": s.outcome,
+                    "tags": sorted(s.tags),
                 }
                 for s in project.scenes()
             },

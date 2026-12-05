@@ -14,10 +14,19 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from lxml import etree
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+from trelby_export import (  # noqa: E402
+    export_fdx,
+    export_fountain,
+    export_html,
+    export_script,
+    export_text,
+)
 from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "minimal.trelby"
@@ -151,6 +160,113 @@ class EditTests(unittest.TestCase):
         hits = self.script.search("habitacion")
         self.assertGreater(len(hits), 0)
         self.assertTrue(all("element_index" in hit for hit in hits))
+
+
+class StatsTests(unittest.TestCase):
+    def setUp(self):
+        self.script = TrelbyScript.load(FIXTURE)
+
+    def test_counts_elements_by_type(self):
+        stats = self.script.stats()
+        self.assertEqual(stats["elements"], 8)
+        self.assertEqual(stats["elements_by_type"]["scene"], 1)
+        self.assertEqual(stats["elements_by_type"]["dialogue"], 1)
+        self.assertEqual(stats["scenes"], 1)
+
+    def test_words_are_counted_per_type(self):
+        stats = self.script.stats()
+        self.assertEqual(stats["words"], 29)
+        self.assertEqual(stats["words_by_type"]["dialogue"], 6)
+        self.assertEqual(stats["words_by_type"]["action"], 17)
+
+    def test_dialogue_action_balance(self):
+        stats = self.script.stats()
+        self.assertEqual(stats["dialogue_words"], 7)
+        self.assertEqual(stats["action_words"], 21)
+        self.assertAlmostEqual(stats["dialogue_pct"], 25.0, places=1)
+        self.assertAlmostEqual(stats["action_pct"], 75.0, places=1)
+
+    def test_character_repartition(self):
+        stats = self.script.stats()
+        self.assertEqual(len(stats["characters"]), 1)
+        entry = stats["characters"][0]
+        self.assertEqual(entry["name"], "ANA")
+        self.assertEqual(entry["dialogues"], 1)
+        self.assertEqual(entry["words"], 7)
+        self.assertAlmostEqual(entry["share_pct"], 100.0, places=1)
+
+    def test_pages_estimate_is_labelled(self):
+        stats = self.script.stats()
+        self.assertGreaterEqual(stats["pages_estimate"], 1)
+        self.assertIn("estimacion", stats["pages_estimate_note"])
+
+    def test_empty_script_has_no_pages(self):
+        script = TrelbyScript.load(FIXTURE)
+        script.elements = []
+        self.assertEqual(script.stats()["pages_estimate"], 0)
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        self.script = TrelbyScript.load(FIXTURE)
+
+    def test_text_export_keeps_headings_and_dialogue(self):
+        text = export_text(self.script)
+        self.assertIn("INT. HABITACION - DIA", text)
+        self.assertIn("FADE IN:", text)
+        self.assertIn("ANA", text)
+        self.assertTrue(text.endswith("\n"))
+
+    def test_text_export_merges_wrapped_lines_of_one_element(self):
+        text = export_text(self.script)
+        self.assertIn(
+            "Una habitacion vacia. Solo un escritorio y una silla.",
+            text,
+        )
+
+    def test_text_export_wraps_long_lines_at_type_width(self):
+        self.script.elements[2].lines[0].text = "palabra " * 40
+        text = export_text(self.script)
+        widths = [len(line) for line in text.splitlines() if line.strip()]
+        self.assertTrue(all(width <= 60 for width in widths), widths)
+
+    def test_fdx_export_is_well_formed_xml(self):
+        data = export_fdx(self.script)
+        root = etree.fromstring(data)
+        paragraphs = root.findall(".//Paragraph")
+        self.assertGreater(len(paragraphs), 0)
+        self.assertTrue(all(p.find("Text") is not None for p in paragraphs))
+
+    def test_fountain_export_marks_scene_and_dialogue(self):
+        fountain = export_fountain(self.script)
+        self.assertIn("INT. HABITACION - DIA", fountain)
+        self.assertIn("ANA", fountain)
+
+    def test_html_export_uses_type_classes(self):
+        html = export_html(self.script)
+        self.assertIn("<pre class=\"sc\">", html)
+        self.assertIn("<pre class=\"ac\">", html)
+
+    def test_export_script_writes_file_and_reports_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "salida"
+            result = export_script(self.script, "txt", str(target))
+            self.assertEqual(result["format"], "txt")
+            self.assertEqual(result["elements"], 8)
+            self.assertTrue(result["path"].endswith(".txt"))
+            self.assertGreater(result["bytes"], 0)
+            self.assertTrue(Path(result["path"]).exists())
+
+    def test_export_script_rejects_unknown_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(TrelbyError):
+                export_script(self.script, "pdf", str(Path(tmp) / "salida"))
+
+    def test_export_does_not_modify_the_script(self):
+        raw = FIXTURE.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            export_script(self.script, "html", str(Path(tmp) / "salida"))
+        self.assertEqual(FIXTURE.read_bytes(), raw)
 
 
 if __name__ == "__main__":

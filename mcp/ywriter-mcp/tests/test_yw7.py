@@ -17,7 +17,7 @@ from lxml import etree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from yw7 import Yw7Project  # noqa: E402
+from yw7 import Yw7Error, Yw7Project  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "minimal.yw7"
 EXTERNAL = Path(
@@ -100,6 +100,124 @@ class ReadTests(unittest.TestCase):
         hits = self.project.search("ana", scope="character")
         self.assertTrue(hits)
         self.assertTrue(all(h["kind"] == "character" for h in hits))
+
+
+class MetadataTests(unittest.TestCase):
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_metadata_reads_story_analysis_fields(self):
+        meta = self.project.scene_metadata("1")
+        self.assertEqual(meta["scene_id"], "1")
+        self.assertEqual(meta["goal"], "")
+        self.assertEqual(meta["tags"], [])
+        self.assertIn("Field1", meta["campos_libres"])
+        self.assertIn("day", meta["linea_temporal"])
+
+    def test_metadata_pov_is_declared_as_derived(self):
+        meta = self.project.scene_metadata("1")
+        self.assertIsNotNone(meta["pov"])
+        self.assertEqual(meta["pov"]["character_id"], "1")
+        self.assertEqual(meta["pov"]["character_name"], "ANA")
+        self.assertIn("derivado", meta["pov"]["origen"])
+
+    def test_metadata_resolves_character_names(self):
+        meta = self.project.scene_metadata("1")
+        self.assertEqual(meta["characters"][0]["name"], "ANA")
+        self.assertEqual(meta["locations"][0]["name"], "HABITACION")
+
+    def test_set_metadata_writes_goal_conflict_outcome(self):
+        result = self.project.set_scene_metadata(
+            "1",
+            goal="Quiere salir",
+            conflict="La puerta esta cerrada",
+            outcome="Consigue abrirla",
+        )
+        self.assertEqual(
+            sorted(result["changed"]), ["Conflict", "Goal", "Outcome"]
+        )
+        meta = self.project.scene_metadata("1")
+        self.assertEqual(meta["goal"], "Quiere salir")
+        self.assertEqual(meta["conflict"], "La puerta esta cerrada")
+        self.assertEqual(meta["outcome"], "Consigue abrirla")
+        etree.fromstring(self.project.to_bytes())
+
+    def test_set_metadata_writes_tags_separated_by_semicolon(self):
+        self.project.set_scene_metadata("1", tags=["Tension alta", "Giro"])
+        meta = self.project.scene_metadata("1")
+        self.assertEqual(meta["tags"], ["Tension alta", "Giro"])
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Tags><![CDATA[Tension alta;Giro]]></Tags>", raw)
+
+    def test_set_metadata_ignores_absent_fields(self):
+        before = self.project.to_bytes()
+        self.project.set_scene_metadata("1")
+        self.assertEqual(self.project.to_bytes(), before)
+
+    def test_set_metadata_writes_free_fields_and_timeline(self):
+        self.project.set_scene_metadata(
+            "1",
+            campos_libres={"Field1": "7"},
+            linea_temporal={"day": "3", "lasts_hours": "2"},
+            estructura={"sub_plot": "1"},
+        )
+        meta = self.project.scene_metadata("1")
+        self.assertEqual(meta["campos_libres"]["Field1"], "7")
+        self.assertEqual(meta["linea_temporal"]["day"], "3")
+        self.assertEqual(meta["linea_temporal"]["lasts_hours"], "2")
+        self.assertEqual(meta["estructura"]["sub_plot"], "1")
+        etree.fromstring(self.project.to_bytes())
+
+    def test_set_metadata_rejects_unknown_free_field(self):
+        with self.assertRaises(Yw7Error):
+            self.project.set_scene_metadata("1", campos_libres={"Field9": "x"})
+
+    def test_set_metadata_rejects_unknown_timeline_field(self):
+        with self.assertRaises(Yw7Error):
+            self.project.set_scene_metadata("1", linea_temporal={"week": "2"})
+
+    def test_metadata_survives_reload(self):
+        import tempfile
+
+        self.project.set_scene_metadata("1", goal="Quiere salir", tags=["Giro"])
+        with tempfile.NamedTemporaryFile(suffix=".yw7", delete=False) as fh:
+            fh.write(self.project.to_bytes())
+            name = fh.name
+        reloaded = Yw7Project.load(name)
+        meta = reloaded.scene_metadata("1")
+        self.assertEqual(meta["goal"], "Quiere salir")
+        self.assertEqual(meta["tags"], ["Giro"])
+
+
+class StatsTests(unittest.TestCase):
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_counts(self):
+        stats = self.project.stats()
+        self.assertEqual(stats["scenes"], 2)
+        self.assertEqual(stats["chapters"], 1)
+        self.assertEqual(stats["characters"], 2)
+        self.assertEqual(stats["locations"], 1)
+        self.assertEqual(stats["words"], 18)
+
+    def test_words_per_chapter_and_character(self):
+        stats = self.project.stats()
+        self.assertEqual(stats["per_chapter"][0]["words"], 18)
+        self.assertEqual(len(stats["per_character"]), 2)
+        self.assertEqual(
+            sorted(c["name"] for c in stats["per_character"]), ["ANA", "BRUNO"]
+        )
+
+    def test_pages_estimate_is_labelled_as_estimate(self):
+        stats = self.project.stats()
+        self.assertIn("estimacion", stats["pages_estimate_note"])
+        self.assertGreater(stats["pages_estimate"], 0)
+
+    def test_scene_without_content_is_counted(self):
+        self.project.update_scene("1", content="")
+        stats = self.project.stats()
+        self.assertEqual(stats["scenes_without_content"], 1)
 
 
 class EditTests(unittest.TestCase):

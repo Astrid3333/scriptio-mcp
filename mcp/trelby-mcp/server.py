@@ -2,7 +2,8 @@
 
 Herramientas de solo lectura:
   tr_info, tr_read_screenplay, tr_list_scenes, tr_read_scene,
-  tr_scene_content, tr_list_characters, tr_search, tr_get_config
+  tr_scene_content, tr_list_characters, tr_search, tr_get_config, tr_stats,
+  tr_export (escribe una copia exportada, no toca el .trelby)
 
 Herramientas de escritura (respaldan el archivo antes de tocarlo):
   tr_set_scene_heading, tr_update_element, tr_append_element,
@@ -24,6 +25,7 @@ from scriptio.safety import (  # noqa: E402
     make_backup,
     resolve_script,
 )
+from trelby_export import export_script  # noqa: E402
 from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
 
 mcp = FastMCP(
@@ -104,6 +106,29 @@ def tr_search(path: str, query: str, element_type: str = "") -> list[dict]:
 def tr_get_config(path: str) -> dict:
     """Devuelve las secciones de configuracion del archivo (font, margenes, autocompletado...)."""
     return _load(path).config()
+
+
+@mcp.tool()
+def tr_stats(path: str) -> dict:
+    """Estadisticas del guion: palabras, reparto dialogo/accion, paginas
+    estimadas y minutos de lectura por personaje.
+
+    El paginado es una estimacion propia (palabras por pagina), no el
+    paginado exacto de Trelby.
+    """
+    return _load(path).stats()
+
+
+@mcp.tool()
+def tr_export(path: str, fmt: str, output_path: str) -> dict:
+    """Exporta el guion a txt, html, fdx o fountain y escribe el resultado.
+
+    El archivo .trelby no se modifica. Si `output_path` no lleva extension se
+    añade la del formato. Trelby tambien exporta a pdf y rtf, pero aqui no se
+    generan: requieren su motor de paginado y sus fuentes.
+    """
+    script = _load(path)
+    return export_script(script, fmt, output_path)
 
 
 @mcp.tool()

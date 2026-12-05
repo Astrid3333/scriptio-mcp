@@ -45,17 +45,31 @@ intérprete.
 
 ## Herramientas
 
-### `ywriter-mcp` (14)
+### `ywriter-mcp` (17)
 
 | Lectura | Escritura |
 |---|---|
 | `yw_project_info`, `yw_list_scenes`, `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`, `yw_list_locations`, `yw_search` | `yw_update_scene`, `yw_append_scene`, `yw_create_scene`, `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene` |
+| `yw_get_scene_metadata`, `yw_stats` | `yw_set_scene_metadata` |
 
-### `trelby-mcp` (13)
+`yw_get_scene_metadata` devuelve los campos de escena que yWriter 7 guarda de
+verdad (objetivo, conflicto, desenlace, etiquetas, hora, línea temporal,
+reacción, subtrama, campos libres) y `yw_stats` cuenta escenas, capítulos,
+personajes, palabras y páginas estimadas. La escena **no** guarda POV: se
+devuelve derivado del primer personaje y marcado como tal.
+
+### `trelby-mcp` (15)
 
 | Lectura | Escritura |
 |---|---|
 | `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
+| `tr_stats`, `tr_export` | |
+
+`tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
+sin tocar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
+exportadores de Trelby 2.4 (verificación cruzada en CI). Trelby también
+exporta a PDF y RTF; aquí no se generan, porque dependen de su motor de
+paginado y de sus fuentes.
 
 **Nota de tipos**: algunos clientes MCP serializan los números como texto. En
 `ywriter`, `scene_id` debe enviarse como **string** (`"1"`); con `int` el SDK

@@ -66,6 +66,22 @@ class Scene:
     character_ids: list[str] = field(default_factory=list)
     location_ids: list[str] = field(default_factory=list)
     item_ids: list[str] = field(default_factory=list)
+    goal: str = ""
+    conflict: str = ""
+    outcome: str = ""
+    tags: list[str] = field(default_factory=list)
+    hour: str = ""
+    minute: str = ""
+    specific_date_mode: str = ""
+    specific_date_time: str = ""
+    lasts_minutes: str = ""
+    lasts_hours: str = ""
+    lasts_days: str = ""
+    reaction_scene: str = ""
+    sub_plot: str = ""
+    append_to_prev: str = ""
+    scene_type: str = ""
+    scene_arcs: str = ""
 
     def as_dict(self, include_content: bool = False) -> dict:
         data = {
@@ -84,6 +100,16 @@ class Scene:
         if include_content:
             data["content"] = self.content
         return data
+
+
+def _split_tags(raw: str) -> list[str]:
+    """Etiquetas de yWriter: separadas por ';' (PyWriter usa el mismo separador)."""
+    out: list[str] = []
+    for part in raw.split(";"):
+        tag = part.strip()
+        if tag and tag not in out:
+            out.append(tag)
+    return out
 
 
 @dataclass
@@ -342,6 +368,22 @@ class Yw7Project:
                     character_ids=self._ids(el, "Characters", "CharID"),
                     location_ids=self._ids(el, "Locations", "LocID"),
                     item_ids=self._ids(el, "Items", "ItemID"),
+                    goal=self._txt(el, "Goal"),
+                    conflict=self._txt(el, "Conflict"),
+                    outcome=self._txt(el, "Outcome"),
+                    tags=_split_tags(self._txt(el, "Tags")),
+                    hour=self._txt(el, "Hour"),
+                    minute=self._txt(el, "Minute"),
+                    specific_date_mode=self._txt(el, "SpecificDateMode"),
+                    specific_date_time=self._txt(el, "SpecificDateTime"),
+                    lasts_minutes=self._txt(el, "LastsMinutes"),
+                    lasts_hours=self._txt(el, "LastsHours"),
+                    lasts_days=self._txt(el, "LastsDays"),
+                    reaction_scene=self._txt(el, "ReactionScene"),
+                    sub_plot=self._txt(el, "SubPlot"),
+                    append_to_prev=self._txt(el, "AppendToPrev"),
+                    scene_type=self._txt(el, "Field_SceneType"),
+                    scene_arcs=self._txt(el, "Field_SceneArcs"),
                 )
             )
         return out
@@ -427,6 +469,214 @@ class Yw7Project:
             if c.id == str(chapter_id):
                 return c
         raise Yw7Error(f"No existe el capitulo ID={chapter_id}")
+
+    # ------------------------------------------------------ metadatos de escena
+
+    def scene_metadata(self, scene_id: str) -> dict:
+        """Metadatos narrativos de una escena.
+
+        Se exponen solo los campos que el formato .yw7 guarda de verdad.
+        yWriter 7 no almacena un POV por escena: el campo `pov` es una
+        lectura derivada del primer personaje de la lista, no un dato del
+        archivo.
+        """
+        scene = self.scene(scene_id)
+        characters = {c.id: c for c in self.characters()}
+        locations = {loc.id: loc for loc in self.locations()}
+        pov = None
+        if scene.character_ids:
+            first = characters.get(scene.character_ids[0])
+            pov = {
+                "character_id": scene.character_ids[0],
+                "character_name": first.title if first else "",
+                "origen": "derivado: primer personaje de la lista de la escena",
+            }
+        return {
+            "scene_id": scene.id,
+            "title": scene.title,
+            "status": scene.status,
+            "goal": scene.goal,
+            "conflict": scene.conflict,
+            "outcome": scene.outcome,
+            "tags": scene.tags,
+            "pov": pov,
+            "characters": [
+                {
+                    "id": cid,
+                    "name": characters[cid].title if cid in characters else "",
+                }
+                for cid in scene.character_ids
+            ],
+            "locations": [
+                {"id": lid, "name": locations[lid].title if lid in locations else ""}
+                for lid in scene.location_ids
+            ],
+            "items": list(scene.item_ids),
+            "campos_libres": dict(scene.fields),
+            "variables_escena": {
+                "Field_SceneType": scene.scene_type,
+                "Field_SceneArcs": scene.scene_arcs,
+            },
+            "linea_temporal": {
+                "day": scene.day,
+                "hour": scene.hour,
+                "minute": scene.minute,
+                "specific_date_mode": scene.specific_date_mode,
+                "specific_date_time": scene.specific_date_time,
+                "lasts_days": scene.lasts_days,
+                "lasts_hours": scene.lasts_hours,
+                "lasts_minutes": scene.lasts_minutes,
+            },
+            "estructura": {
+                "reaction_scene": scene.reaction_scene,
+                "sub_plot": scene.sub_plot,
+                "append_to_prev": scene.append_to_prev,
+            },
+            "word_count": scene.word_count,
+            "letter_count": scene.letter_count,
+            "chapter_id": scene.chapter_id,
+        }
+
+    def set_scene_metadata(
+        self,
+        scene_id: str,
+        goal: str | None = None,
+        conflict: str | None = None,
+        outcome: str | None = None,
+        tags: list[str] | None = None,
+        status: str | None = None,
+        campos_libres: dict[str, str] | None = None,
+        variables_escena: dict[str, str] | None = None,
+        linea_temporal: dict[str, str] | None = None,
+        estructura: dict[str, str] | None = None,
+    ) -> dict:
+        """Escribe metadatos de escena; solo se tocan los campos indicados."""
+        el = self._scene_element(scene_id)
+        changed: list[str] = []
+
+        def write(tag: str, value: str | None, cdata: bool = False) -> None:
+            if value is None:
+                return
+            self._set_text(el, tag, value, cdata=cdata)
+            changed.append(tag)
+
+        write("Goal", goal, cdata=True)
+        write("Conflict", conflict, cdata=True)
+        write("Outcome", outcome, cdata=True)
+        if tags is not None:
+            cleaned = [t.strip() for t in tags if t and t.strip()]
+            write("Tags", ";".join(cleaned), cdata=True)
+        write("Status", status)
+
+        for key, value in (campos_libres or {}).items():
+            tag = key if key.startswith("Field") else f"Field{key}"
+            if tag not in {f"Field{i}" for i in range(1, 5)}:
+                raise Yw7Error(f"Campo libre desconocido: {key} (usa Field1..Field4)")
+            write(tag, str(value))
+
+        for key, value in (variables_escena or {}).items():
+            if key not in ("Field_SceneType", "Field_SceneArcs"):
+                raise Yw7Error(
+                    f"Variable de escena desconocida: {key} "
+                    "(usa Field_SceneType o Field_SceneArcs)"
+                )
+            write(key, str(value))
+
+        timeline_tags = {
+            "day": "Day",
+            "hour": "Hour",
+            "minute": "Minute",
+            "specific_date_mode": "SpecificDateMode",
+            "specific_date_time": "SpecificDateTime",
+            "lasts_days": "LastsDays",
+            "lasts_hours": "LastsHours",
+            "lasts_minutes": "LastsMinutes",
+        }
+        for key, value in (linea_temporal or {}).items():
+            if key not in timeline_tags:
+                raise Yw7Error(f"Campo de linea temporal desconocido: {key}")
+            write(timeline_tags[key], str(value))
+
+        structure_tags = {
+            "reaction_scene": "ReactionScene",
+            "sub_plot": "SubPlot",
+            "append_to_prev": "AppendToPrev",
+        }
+        for key, value in (estructura or {}).items():
+            if key not in structure_tags:
+                raise Yw7Error(f"Campo de estructura desconocido: {key}")
+            write(structure_tags[key], str(value))
+
+        return {"scene_id": str(scene_id), "changed": changed}
+
+    # -------------------------------------------------------------- estadisticas
+
+    def stats(self) -> dict:
+        """Estadisticas del proyecto.
+
+        El formato .yw7 guarda el texto de escena sin tipo (no distingue
+        accion de dialogo), asi que el reparto dialogo/accion no se puede
+        calcular aqui: si no en la aplicacion original.
+        """
+        scenes = self.scenes()
+        chapters = self.chapters()
+        characters = self.characters()
+        locations = self.locations()
+        chapter_names = {c.id: c.title for c in chapters}
+        per_chapter: dict[str, dict] = {}
+        total_words = 0
+        total_chars = 0
+        scenes_without_content = 0
+        for scene in scenes:
+            words = len(scene.content.split())
+            total_words += words
+            total_chars += len(scene.content)
+            if not scene.content.strip():
+                scenes_without_content += 1
+            key = scene.chapter_id or ""
+            entry = per_chapter.setdefault(
+                key,
+                {
+                    "chapter_id": key,
+                    "chapter_title": chapter_names.get(key, ""),
+                    "scenes": 0,
+                    "words": 0,
+                },
+            )
+            entry["scenes"] += 1
+            entry["words"] += words
+        per_character: dict[str, dict] = {}
+        for scene in scenes:
+            for cid in scene.character_ids:
+                entry = per_character.setdefault(
+                    cid, {"character_id": cid, "scenes": 0, "words": 0}
+                )
+                entry["scenes"] += 1
+                entry["words"] += len(scene.content.split())
+        names = {c.id: c.title for c in characters}
+        for entry in per_character.values():
+            entry["name"] = names.get(entry["character_id"], "")
+        return {
+            "scenes": len(scenes),
+            "chapters": len(chapters),
+            "characters": len(characters),
+            "locations": len(locations),
+            "words": total_words,
+            "characters_count": total_chars,
+            "scenes_without_content": scenes_without_content,
+            "pages_estimate": round(total_words / 180, 2),
+            "pages_estimate_note": (
+                "180 palabras por pagina; estimacion, no la paginacion de yWriter"
+            ),
+            "reading_time_minutes": round(total_words / 200, 1),
+            "per_chapter": list(per_chapter.values()),
+            "per_character": sorted(
+                per_character.values(), key=lambda e: (-e["words"], e["name"])
+            ),
+            "scenes_with_goal": sum(1 for s in scenes if s.goal),
+            "scenes_with_conflict": sum(1 for s in scenes if s.conflict),
+            "scenes_with_outcome": sum(1 for s in scenes if s.outcome),
+        }
 
     def search(self, query: str, scope: str = "all") -> list[dict]:
         """Busca texto en titulos, descripciones, notas y contenido."""

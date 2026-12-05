@@ -18,6 +18,7 @@ Uso:
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -150,6 +151,7 @@ TYPE_BY_CODE = {
 }
 
 REFERENCE_SCRIPT = """
+import base64
 import json
 import sys
 
@@ -172,7 +174,21 @@ out = {}
 for path in sys.argv[3:]:
     raw = open(path, "rb").read().decode("utf-8-sig")
     screenplay, _msgs = sp.Screenplay.load(raw, cfgGl)
-    out[path] = [[int(t), txt] for t, txt in screenplay.getElementsAsList()]
+    elements = [[int(t), txt] for t, txt in screenplay.getElementsAsList()]
+    screenplay.reformatAll()
+    screenplay.paginate()
+    exports = {
+        "txt": screenplay.generateText(False),
+        "html": screenplay.generateHtml(True),
+        "fdx": base64.b64encode(screenplay.generateFDX()).decode("ascii"),
+        "fountain": screenplay.generateFountain(),
+    }
+    out[path] = {
+        "elements": elements,
+        "pages": len(screenplay.pages) - 1,
+        "words": sum(len(line.text.split()) for line in screenplay.lines),
+        "exports": exports,
+    }
 print(json.dumps(out))
 """
 
@@ -208,6 +224,7 @@ def trelby_reference(paths: list[Path], stub_dir: Path) -> dict | None:
 
 
 def main() -> int:
+    from trelby_export import export_fdx, export_fountain, export_html, export_text
     from trelby_format import TrelbyScript
 
     args = sys.argv[1:]
@@ -238,7 +255,9 @@ def main() -> int:
                 print(f"ERR {path.name}: Trelby no pudo leer el archivo")
                 failures += 1
                 continue
-            expected = [(TYPE_BY_CODE[int(t)], txt) for t, txt in ref[key]]
+            expected = [
+                (TYPE_BY_CODE[int(t)], txt) for t, txt in ref[key]["elements"]
+            ]
             script = TrelbyScript.load(path)
             mine = [(e.type, e.rendered) for e in script.elements]
             if len(expected) != len(mine):
@@ -258,10 +277,52 @@ def main() -> int:
                 print(f"ERR {path.name}: elemento {i} difiere: {a!r} != {b!r}")
                 failures += 1
                 continue
+            stats = script.stats()
+            real_pages = ref[key]["pages"]
+            real_words = ref[key]["words"]
+            pages = stats["pages_estimate"]
+            if abs(pages - real_pages) > 1:
+                print(
+                    f"ERR {path.name}: paginas estimadas {pages}, "
+                    f"Trelby pagina {real_pages}"
+                )
+                failures += 1
+                continue
+            if stats["words"] != real_words:
+                print(
+                    f"ERR {path.name}: {stats['words']} palabras contadas por "
+                    f"nosotros, {real_words} por Trelby"
+                )
+                failures += 1
+                continue
+            ours = {
+                "txt": export_text(script),
+                "html": export_html(script),
+                "fdx": export_fdx(script).decode("utf-8"),
+                "fountain": export_fountain(script),
+            }
+            theirs = ref[key]["exports"]
+            bad_exports = []
+            for fmt, text in ours.items():
+                expected_text = theirs[fmt]
+                if fmt == "fdx":
+                    expected_text = base64.b64decode(expected_text).decode("utf-8")
+                if expected_text != text:
+                    bad_exports.append(fmt)
+            if bad_exports:
+                print(
+                    f"ERR {path.name}: la exportacion no coincide con Trelby: "
+                    + ", ".join(bad_exports)
+                )
+                failures += 1
+                continue
             print(
                 f"OK  {path.name}: {len(mine)} elementos coinciden con Trelby"
                 + (" (solo difiere el AllCaps de escenas)" if any(
                     a != b for a, b in zip(expected, mine)) else "")
+                + f"; palabras {stats['words']} coinciden, paginas estimadas "
+                f"{pages} frente a {real_pages} de Trelby"
+                + "; exportaciones txt, html, fdx y fountain identicas"
             )
     return 1 if failures else 0
 

@@ -26,16 +26,29 @@ hace falta venv. `run_server.sh` fija `PYTHONPATH` a `$PWD:$PWD/..` y admite
 
 ## Tools
 
-`ywriter-mcp` (14): lectura `yw_project_info`, `yw_list_scenes`,
+`ywriter-mcp` (17): lectura `yw_project_info`, `yw_list_scenes`,
 `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`,
-`yw_list_locations`, `yw_search`; escritura `yw_update_scene`,
-`yw_append_scene`, `yw_create_scene`, `yw_update_chapter`,
-`yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene`.
+`yw_list_locations`, `yw_search`, `yw_get_scene_metadata`, `yw_stats`;
+escritura `yw_update_scene`, `yw_append_scene`, `yw_create_scene`,
+`yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`,
+`yw_delete_scene`, `yw_set_scene_metadata`.
 
-`trelby-mcp` (13): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
+`yw_get_scene_metadata` expone los campos que yWriter 7 guarda de verdad
+(objetivo, conflicto, desenlace, etiquetas, hora, linea temporal, reaccion,
+subtrama y campos libres); `yw_stats` cuenta escenas, capitulos, personajes,
+palabras y paginas estimadas. El POV no se guarda por escena: se devuelve
+derivado del primer personaje y marcado como tal.
+
+`trelby-mcp` (15): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
 `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`,
-`tr_get_config`; escritura `tr_set_scene_heading`, `tr_update_element`,
-`tr_append_element`, `tr_insert_scene`, `tr_delete_element`.
+`tr_get_config`, `tr_stats`, `tr_export`; escritura `tr_set_scene_heading`,
+`tr_update_element`, `tr_append_element`, `tr_insert_scene`,
+`tr_delete_element`.
+
+`tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
+sin modificar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
+exportadores de Trelby 2.4. PDF y RTF no se generan: dependen del motor de
+paginado y de las fuentes de Trelby.
 
 Nota de tipos: los clientes MCP serializan a veces los numeros como texto.
 En ywriter, `scene_id` debe enviarse como **string** (`"1"`); con `int` el
@@ -145,12 +158,16 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
 - `tools/trelby_crosscheck.py` ejecuta `trelby.screenplay` con un stub de
   `wx` (la app es grafica) y compara elemento a elemento. Resultado:
   **316 elementos coinciden**; la unica diferencia admisible es el AllCaps de
-  visualizacion que Trelby aplica a los encabezados de escena.
+  visualizacion que Trelby aplica a los encabezados de escena. Tambien
+  compara palabras y paginas, y las exportaciones `txt`, `html`, `fdx` y
+  `fountain` **byte a byte** contra los exportadores de Trelby.
+- `tools/ywriter_crosscheck.py` compara tambien los metadatos de escena
+  (objetivo, conflicto, desenlace y etiquetas) contra PyWriter.
 
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (14 tools) y `trelby-mcp` (13 tools), ambas respondiendo
+`ywriter-mcp` (17 tools) y `trelby-mcp` (15 tools), ambas respondiendo
 `serverInfo` con el nombre esperado.
 
 ## Errores reales encontrados y corregidos

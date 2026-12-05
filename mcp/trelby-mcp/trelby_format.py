@@ -22,6 +22,11 @@ from pathlib import Path
 
 BOM = b"\xef\xbb\xbf"
 
+# Palabras por pagina usadas para estimar el paginado. Es una aproximacion
+# propia, no la paginacion de Trelby: se calibra contra los paginados reales
+# de Trelby (4 archivos reales y 5 sinteticos) en tools/trelby_crosscheck.py.
+WORDS_PER_PAGE = 250
+
 LB_CHARS = {
     ">": "space",
     "+": "space2",
@@ -236,6 +241,14 @@ class TrelbyScript:
             for line in element.lines:
                 yield line
 
+    def iter_lines(self):
+        """Lineas del guion en orden, como las ve Trelby."""
+        return self._iter_lines()
+
+    def header_lines(self) -> list[str]:
+        """Cabecera del archivo (configuracion, portadas, cabeceras)."""
+        return self._header.split("\n")
+
     # ---------------------------------------------------------------- lectura
 
     def info(self) -> dict:
@@ -314,6 +327,107 @@ class TrelbyScript:
             name = element.lines[0].text.strip()
             seen[name] = seen.get(name, 0) + 1
         return [{"name": name, "dialogues": count} for name, count in sorted(seen.items())]
+
+    # ------------------------------------------------------------ estadisticas
+
+    def stats(self) -> dict:
+        """Estadisticas del guion.
+
+        A diferencia de .yw7, el formato .trelby si guarda el tipo de cada
+        elemento, asi que aqui si se puede medir el reparto entre dialogo y
+        accion.
+        """
+        by_type: dict[str, int] = {}
+        words_by_type: dict[str, int] = {}
+        total_words = 0
+        for element in self.elements:
+            kind = element.type
+            by_type[kind] = by_type.get(kind, 0) + 1
+            words = len(element.text.split())
+            words_by_type[kind] = words_by_type.get(kind, 0) + words
+            total_words += words
+
+        dialogue_words = words_by_type.get("dialogue", 0) + words_by_type.get(
+            "parenthetical", 0
+        )
+        action_words = (
+            words_by_type.get("action", 0)
+            + words_by_type.get("scene", 0)
+            + words_by_type.get("transition", 0)
+            + words_by_type.get("shot", 0)
+        )
+        narrative_words = dialogue_words + action_words
+
+        per_character: dict[str, dict] = {}
+        current = ""
+        scene_words: dict[int, int] = {}
+        scene_number = 0
+        for element in self.elements:
+            kind = element.type
+            words = len(element.text.split())
+            if kind == "scene":
+                scene_number += 1
+                scene_words.setdefault(scene_number, 0)
+                current = ""
+            if kind == "character":
+                current = element.lines[0].text.strip()
+                entry = per_character.setdefault(
+                    current, {"name": current, "dialogues": 0, "words": 0}
+                )
+                entry["dialogues"] += 1
+                continue
+            if kind in ("dialogue", "parenthetical") and current:
+                per_character[current]["words"] += words
+            if scene_number:
+                scene_words[scene_number] += words
+
+        characters = sorted(
+            per_character.values(), key=lambda e: (-e["words"], e["name"])
+        )
+        for entry in characters:
+            entry["share_pct"] = (
+                round(100 * entry["words"] / dialogue_words, 1)
+                if dialogue_words
+                else 0.0
+            )
+
+        scenes = [el for el in self.elements if el.type == "scene"]
+        longest = max(scene_words.items(), key=lambda kv: kv[1]) if scene_words else None
+        pages = -(-total_words // WORDS_PER_PAGE) if total_words else 0
+        if pages == 0 and total_words:
+            pages = 1
+        return {
+            "elements": len(self.elements),
+            "elements_by_type": by_type,
+            "words": total_words,
+            "words_by_type": words_by_type,
+            "dialogue_words": dialogue_words,
+            "action_words": action_words,
+            "dialogue_pct": (
+                round(100 * dialogue_words / narrative_words, 1)
+                if narrative_words
+                else 0.0
+            ),
+            "action_pct": (
+                round(100 * action_words / narrative_words, 1)
+                if narrative_words
+                else 0.0
+            ),
+            "characters": characters,
+            "scenes": len(scenes),
+            "words_per_scene": (
+                round(total_words / len(scenes), 1) if scenes else 0.0
+            ),
+            "longest_scene": (
+                {"scene_number": longest[0], "words": longest[1]} if longest else None
+            ),
+            "pages_estimate": pages,
+            "pages_estimate_note": (
+                f"{WORDS_PER_PAGE} palabras por pagina; estimacion propia, no la "
+                "paginacion de Trelby"
+            ),
+            "reading_time_minutes": round(total_words / 200, 1),
+        }
 
     def search(self, query: str, element_type: str | None = None) -> list[dict]:
         needle = query.lower()

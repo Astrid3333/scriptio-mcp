@@ -3,12 +3,14 @@
 
 Herramientas de solo lectura:
     yw_project_info, yw_list_scenes, yw_read_scene, yw_list_chapters,
-    yw_list_characters, yw_list_locations, yw_search
+    yw_list_characters, yw_list_locations, yw_search,
+    yw_get_scene_metadata, yw_stats
 
 Herramientas de escritura (crean respaldo fechado antes de tocar el archivo y
 se niegan a escribir si el proyecto esta abierto o acaba de ser modificado):
     yw_update_scene, yw_append_scene, yw_create_scene, yw_update_chapter,
-    yw_set_scene_status, yw_set_scene_characters, yw_delete_scene
+    yw_set_scene_status, yw_set_scene_characters, yw_set_scene_metadata,
+    yw_delete_scene
 """
 from __future__ import annotations
 
@@ -120,6 +122,34 @@ def yw_search(path: str, query: str, scope: str = "all") -> list[dict]:
     return _load(path).search(query, scope)
 
 
+@mcp.tool()
+def yw_get_scene_metadata(path: str, scene_id: str) -> dict:
+    """Metadatos narrativos de una escena.
+
+    Devuelve los campos que yWriter 7 guarda de verdad en el archivo:
+    objetivo (`goal`), conflicto (`conflict`), resultado (`outcome`),
+    etiquetas (`tags`), los cuatro campos libres (`campos_libres`), las
+    variables de escena (`variables_escena`), la linea temporal y los
+    indicadores de estructura.
+
+    Ojo: el formato .yw7 **no** guarda un POV por escena. El campo `pov` que
+    aparece en la respuesta es una lectura derivada del primer personaje de
+    la lista, no un dato del archivo.
+    """
+    return _load(path).scene_metadata(scene_id)
+
+
+@mcp.tool()
+def yw_stats(path: str) -> dict:
+    """Estadisticas del proyecto: escenas, capitulos, palabras, paginas
+    estimadas, reparto por capitulo y por personaje.
+
+    El texto de escena en .yw7 no guarda el tipo de cada linea (accion o
+    dialogo), asi que aqui no se puede calcular ese reparto.
+    """
+    return _load(path).stats()
+
+
 # ------------------------------------------------------------------- escritura
 
 
@@ -189,6 +219,44 @@ def yw_update_chapter(
     """Actualiza el titulo o la descripcion de un capitulo."""
     project = _load(path)
     result = project.update_chapter(chapter_id, title=title, desc=desc)
+    return _commit(path, project, result)
+
+
+@mcp.tool()
+def yw_set_scene_metadata(
+    path: str,
+    scene_id: str,
+    goal: str | None = None,
+    conflict: str | None = None,
+    outcome: str | None = None,
+    tags: list[str] | None = None,
+    status: str | None = None,
+    campos_libres: dict[str, str] | None = None,
+    variables_escena: dict[str, str] | None = None,
+    linea_temporal: dict[str, str] | None = None,
+    estructura: dict[str, str] | None = None,
+) -> dict:
+    """Escribe los metadatos narrativos de una escena.
+
+    Solo se modifican los campos indicados (None = no tocar). Los cuatro
+    `campos_libres` (Field1..Field4) son los que yWriter deja libres: un
+    uso habitual es guardar ahi tension, romance, humor o suspense, pero el
+    archivo no les da un significado fijo, asi que la etiqueta la decide
+    quien los escribe.
+    """
+    project = _load(path)
+    result = project.set_scene_metadata(
+        scene_id,
+        goal=goal,
+        conflict=conflict,
+        outcome=outcome,
+        tags=tags,
+        status=status,
+        campos_libres=campos_libres,
+        variables_escena=variables_escena,
+        linea_temporal=linea_temporal,
+        estructura=estructura,
+    )
     return _commit(path, project, result)
 
 

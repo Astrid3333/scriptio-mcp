@@ -154,6 +154,7 @@ LB_BY_CODE = {1: ">", 2: "+", 3: "&", 4: "|", 5: "."}
 
 IMPORT_REFERENCE_SCRIPT = """
 import base64
+import difflib
 import json
 import sys
 from unittest import mock
@@ -255,6 +256,7 @@ print(json.dumps(out))
 
 REFERENCE_SCRIPT = """
 import base64
+import difflib
 import json
 import sys
 
@@ -274,6 +276,7 @@ class FakeCfgGl:
 
 cfgGl = FakeCfgGl()
 out = {}
+texts = {}
 for path in sys.argv[3:]:
     raw = open(path, "rb").read().decode("utf-8-sig")
     screenplay, _msgs = sp.Screenplay.load(raw, cfgGl)
@@ -286,11 +289,25 @@ for path in sys.argv[3:]:
         "fdx": base64.b64encode(screenplay.generateFDX()).decode("ascii"),
         "fountain": screenplay.generateFountain(),
     }
+    texts[path] = screenplay.generateText(False)
     out[path] = {
         "elements": elements,
         "pages": len(screenplay.pages) - 1,
         "words": sum(len(line.text.split()) for line in screenplay.lines),
         "exports": exports,
+    }
+
+if len(texts) >= 2:
+    first = list(texts)[0]
+    last = list(texts)[-1]
+    out["__diff__"] = {
+        "first": first,
+        "last": last,
+        "lines": list(
+            difflib.unified_diff(
+                texts[first].split("\\n"), texts[last].split("\\n"), lineterm=""
+            )
+        ),
     }
 print(json.dumps(out))
 """
@@ -570,6 +587,20 @@ def main() -> int:
                 )
                 failures += 1
                 continue
+            diff_note = ""
+            if "__diff__" in ref:
+                from trelby_compare import unified_diff
+
+                first = TrelbyScript.load(ref["__diff__"]["first"])
+                last = TrelbyScript.load(ref["__diff__"]["last"])
+                if unified_diff(first, last) != ref["__diff__"]["lines"]:
+                    print(
+                        "ERR: el diff unificado entre guiones no coincide con "
+                        "el que genera Trelby"
+                    )
+                    failures += 1
+                    continue
+                diff_note = "; el diff unificado coincide con Trelby"
             print(
                 f"OK  {path.name}: {len(mine)} elementos coinciden con Trelby"
                 + (" (solo difiere el AllCaps de escenas)" if any(
@@ -577,6 +608,7 @@ def main() -> int:
                 + f"; palabras {stats['words']} coinciden, paginas estimadas "
                 f"{pages} frente a {real_pages} de Trelby"
                 + "; exportaciones txt, html, fdx y fountain identicas"
+                + diff_note
             )
         failures += check_imports(Path(tmp))
     return 1 if failures else 0

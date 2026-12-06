@@ -39,9 +39,10 @@ subtrama y campos libres); `yw_stats` cuenta escenas, capitulos, personajes,
 palabras y paginas estimadas. El POV no se guarda por escena: se devuelve
 derivado del primer personaje y marcado como tal.
 
-`trelby-mcp` (16): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
+`trelby-mcp` (17): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
 `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`,
-`tr_get_config`, `tr_stats`, `tr_export`, `tr_import`; escritura
+`tr_get_config`, `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`;
+escritura
 `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`,
 `tr_insert_scene`, `tr_delete_element`.
 
@@ -137,7 +138,7 @@ de `/tmp` ni de descargas:
 
 ```bash
 python3 -m unittest discover -s mcp/ywriter-mcp/tests   # 31 tests
-python3 -m unittest discover -s mcp/trelby-mcp/tests    # 41 tests
+python3 -m unittest discover -s mcp/trelby-mcp/tests    # 46 tests
 python3 -m unittest discover -s mcp/scriptio/tests      # 12 tests
 ```
 
@@ -167,7 +168,7 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (17 tools) y `trelby-mcp` (16 tools), ambas respondiendo
+`ywriter-mcp` (17 tools) y `trelby-mcp` (17 tools), ambas respondiendo
 `serverInfo` con el nombre esperado.
 
 ## Errores reales encontrados y corregidos

@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+from trelby_compare import compare_scripts, unified_diff  # noqa: E402
 from trelby_export import (  # noqa: E402
     export_fdx,
     export_fountain,
@@ -28,7 +29,7 @@ from trelby_export import (  # noqa: E402
     export_script,
     export_text,
 )
-from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
+from trelby_format import Element, ScriptLine, TrelbyError, TrelbyScript  # noqa: E402
 from trelby_import import (  # noqa: E402
     build_trelby,
     import_celtx,
@@ -364,6 +365,58 @@ class ImportTests(unittest.TestCase):
         data = build_trelby(elements)
         self.assertTrue(data.startswith(b"\xef\xbb\xbf#Version 3"))
         self.assertIn(b"#Start-Script \n", data)
+
+
+class CompareTests(unittest.TestCase):
+    def setUp(self):
+        self.script = TrelbyScript.load(FIXTURE)
+
+    def test_identical_scripts_have_no_changes(self):
+        result = compare_scripts(self.script, TrelbyScript.load(FIXTURE))
+        self.assertTrue(result["summary"]["identical"])
+        self.assertEqual(result["summary"]["changed"], 0)
+        self.assertEqual(result["diff"], [])
+
+    def test_changed_element_is_detected(self):
+        other = TrelbyScript.load(FIXTURE)
+        other.elements[3].lines[0].text = "La camara ya no esta vacia."
+        result = compare_scripts(self.script, other)
+        self.assertEqual(result["summary"]["changed"], 1)
+        self.assertEqual(result["summary"]["equal"], 7)
+        changed = [e for e in result["elements"] if e["status"] == "changed"]
+        self.assertEqual(len(changed), 1)
+        self.assertIn("vacia", changed[0]["text_a"])
+        self.assertIn("no esta vacia", changed[0]["text_b"])
+
+    def test_added_and_removed_elements_are_detected(self):
+        other = TrelbyScript.load(FIXTURE)
+        other.elements.pop()
+        other.elements.append(
+            Element(
+                index=len(other.elements),
+                lines=[ScriptLine(".", ".", "UNA ESCENA NUEVA")],
+            )
+        )
+        result = compare_scripts(self.script, other)
+        self.assertEqual(result["summary"]["removed"], 1)
+        self.assertEqual(result["summary"]["added"], 1)
+        statuses = {entry["status"] for entry in result["elements"]}
+        self.assertIn("removed", statuses)
+        self.assertIn("added", statuses)
+
+    def test_summary_counts_words(self):
+        other = TrelbyScript.load(FIXTURE)
+        other.elements[3].lines[0].text = "Palabra uno palabra dos."
+        result = compare_scripts(self.script, other)
+        self.assertEqual(result["summary"]["words_added"], 4)
+        self.assertGreater(result["summary"]["words_removed"], 0)
+
+    def test_unified_diff_lists_the_change(self):
+        other = TrelbyScript.load(FIXTURE)
+        other.elements[3].lines[0].text = "Texto completamente distinto."
+        diff = unified_diff(self.script, other)
+        self.assertTrue(any(line.startswith("-") for line in diff))
+        self.assertTrue(any(line.startswith("+") for line in diff))
 
 
 if __name__ == "__main__":

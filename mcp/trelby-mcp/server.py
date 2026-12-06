@@ -4,7 +4,8 @@ Herramientas de solo lectura:
   tr_info, tr_read_screenplay, tr_list_scenes, tr_read_scene,
   tr_scene_content, tr_list_characters, tr_search, tr_get_config, tr_stats,
   tr_export (escribe una copia exportada, no toca el .trelby),
-  tr_import (convierte fountain, fdx o celtx a un .trelby nuevo)
+  tr_import (convierte fountain, fdx o celtx a un .trelby nuevo),
+  tr_compare_scripts (compara dos guiones)
 
 Herramientas de escritura (respaldan el archivo antes de tocarlo):
   tr_set_scene_heading, tr_update_element, tr_append_element,
@@ -26,6 +27,7 @@ from scriptio.safety import (  # noqa: E402
     make_backup,
     resolve_script,
 )
+from trelby_compare import compare_scripts  # noqa: E402
 from trelby_export import export_script  # noqa: E402
 from trelby_format import TrelbyError, TrelbyScript  # noqa: E402
 from trelby_import import import_to_trelby  # noqa: E402
@@ -142,6 +144,17 @@ def tr_import(source_path: str, fmt: str, output_path: str) -> dict:
     Contact) se importa como pagina de titulos.
     """
     return import_to_trelby(source_path, fmt, output_path)
+
+
+@mcp.tool()
+def tr_compare_scripts(path: str, other_path: str) -> dict:
+    """Compara dos guiones y devuelve los cambios entre ellos.
+
+    Devuelve un resumen (elementos iguales, cambiados, anadidos y eliminados,
+    palabras anadidas y quitadas), el detalle elemento a elemento y el diff
+    unificado del texto, el mismo que usa la comparacion de Trelby.
+    """
+    return compare_scripts(_load(path), _load(other_path))
 
 
 @mcp.tool()

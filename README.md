@@ -58,12 +58,12 @@ reacción, subtrama, campos libres) y `yw_stats` cuenta escenas, capítulos,
 personajes, palabras y páginas estimadas. La escena **no** guarda POV: se
 devuelve derivado del primer personaje y marcado como tal.
 
-### `trelby-mcp` (16)
+### `trelby-mcp` (17)
 
 | Lectura | Escritura |
 |---|---|
 | `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
-| `tr_stats`, `tr_export`, `tr_import` | |
+| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts` | |
 
 `tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
 sin tocar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
@@ -77,6 +77,11 @@ paginado y de sus fuentes.
 Fountain, la portada (`Title`, `Author`, `Contact`) se importa como página de
 títulos. La importación coincide línea a línea con la de Trelby, incluida la
 portada, y Trelby relee sin cambios el `.trelby` generado.
+
+`tr_compare_scripts` compara dos guiones y devuelve un resumen (elementos
+iguales, cambiados, añadidos y eliminados, palabras añadidas y quitadas), el
+detalle elemento a elemento y el diff unificado del texto, que es el mismo
+que usa la comparación de Trelby.
 
 **Nota de tipos**: algunos clientes MCP serializan los números como texto. En
 `ywriter`, `scene_id` debe enviarse como **string** (`"1"`); con `int` el SDK
@@ -174,7 +179,7 @@ de omitirse en silencio.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (17 tools) y `trelby-mcp` (16 tools).
+`ywriter-mcp` (17 tools) y `trelby-mcp` (17 tools).
 
 ```bash
 python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp

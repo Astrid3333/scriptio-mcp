@@ -86,13 +86,13 @@ jobs:
           print("ywriter-mcp:", data["tools_count"], "tools")
           PY
 
-      - name: Handshake de trelby-mcp (16 tools)
+      - name: Handshake de trelby-mcp (17 tools)
         run: |
           python tools/mcp_probe.py --command "python3 server.py" --cwd mcp/trelby-mcp > probe-trelby.json
           python - <<'PY'
           import json
           data = json.load(open("probe-trelby.json"))
           assert data["initialize"], data
-          assert data["tools_count"] == 16, data["tools_count"]
+          assert data["tools_count"] == 17, data["tools_count"]
           print("trelby-mcp:", data["tools_count"], "tools")
           PY

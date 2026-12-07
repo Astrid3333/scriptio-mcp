@@ -26,10 +26,10 @@ hace falta venv. `run_server.sh` fija `PYTHONPATH` a `$PWD:$PWD/..` y admite
 
 ## Tools
 
-`ywriter-mcp` (19): lectura `yw_project_info`, `yw_list_scenes`,
+`ywriter-mcp` (20): lectura `yw_project_info`, `yw_list_scenes`,
 `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`,
 `yw_list_locations`, `yw_search`, `yw_get_scene_metadata`, `yw_stats`,
-`yw_character_scenes`, `yw_screen_time`;
+`yw_character_scenes`, `yw_screen_time`, `yw_history`;
 escritura `yw_update_scene`, `yw_append_scene`, `yw_create_scene`,
 `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`,
 `yw_delete_scene`, `yw_set_scene_metadata`.
@@ -40,6 +40,15 @@ subtrama y campos libres); `yw_stats` cuenta escenas, capitulos, personajes,
 palabras y paginas estimadas. El POV no se guarda por escena: se devuelve
 derivado del primer personaje y marcado como tal.
 
+`yw_history` y `tr_history` devuelven el historial de cambios del guion
+(quien, cuando y que se cambio). Ni yWriter ni Trelby guardan historial: la
+capa MCP lleva su propio registro en `mcp/scriptio/history.py` (un JSONL por
+guion en `~/guiones/historial`, configurable con `GUIONES_HISTORY_DIR`). Cada
+entrada lleva marca de tiempo UTC, autor, operacion, hash y tamano del
+archivo antes y despues, lineas anadidas y quitadas y la ruta del respaldo
+que permite deshacer el cambio. El autor es el que indica el cliente en el
+parametro `author` de la escritura, o el nombre del cliente MCP.
+
 `yw_search` admite filtros que funcionan sin texto: `character` (escenas con
 ese personaje), `location` (escenas en esa localizacion) y `mood` (escenas
 cuyo texto menciona ese estado de animo; heuristica, porque el formato no lo
@@ -48,10 +57,11 @@ guarda). `yw_character_scenes` lista las escenas de cada personaje y
 habla, las palabras de la escena se atribuyen al personaje que aparece en
 ella y el resultado va etiquetado como estimacion.
 
-`trelby-mcp` (21): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
+`trelby-mcp` (22): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
 `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`,
 `tr_get_config`, `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`,
-`tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods`;
+`tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods`,
+`tr_history`;
 escritura
 `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`,
 `tr_insert_scene`, `tr_delete_element`.
@@ -158,9 +168,9 @@ Cada suite lleva su propio fixture en `tests/fixtures/`, asi que no depende
 de `/tmp` ni de descargas:
 
 ```bash
-python3 -m unittest discover -s mcp/ywriter-mcp/tests   # 40 tests
-python3 -m unittest discover -s mcp/trelby-mcp/tests    # 56 tests
-python3 -m unittest discover -s mcp/scriptio/tests      # 12 tests
+python3 -m unittest discover -s mcp/ywriter-mcp/tests   # 43 tests
+python3 -m unittest discover -s mcp/trelby-mcp/tests    # 59 tests
+python3 -m unittest discover -s mcp/scriptio/tests      # 22 tests
 ```
 
 ### Verificacion cruzada contra las aplicaciones reales
@@ -192,7 +202,7 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (19 tools) y `trelby-mcp` (21 tools), ambas respondiendo
+`ywriter-mcp` (20 tools) y `trelby-mcp` (22 tools), ambas respondiendo
 `serverInfo` con el nombre esperado.
 
 ## Errores reales encontrados y corregidos

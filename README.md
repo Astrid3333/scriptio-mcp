@@ -45,18 +45,27 @@ intérprete.
 
 ## Herramientas
 
-### `ywriter-mcp` (19)
+### `ywriter-mcp` (20)
 
 | Lectura | Escritura |
 |---|---|
 | `yw_project_info`, `yw_list_scenes`, `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`, `yw_list_locations`, `yw_search` | `yw_update_scene`, `yw_append_scene`, `yw_create_scene`, `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene` |
-| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time` | `yw_set_scene_metadata` |
+| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time`, `yw_history` | `yw_set_scene_metadata` |
 
 `yw_get_scene_metadata` devuelve los campos de escena que yWriter 7 guarda de
 verdad (objetivo, conflicto, desenlace, etiquetas, hora, línea temporal,
 reacción, subtrama, campos libres) y `yw_stats` cuenta escenas, capítulos,
 personajes, palabras y páginas estimadas. La escena **no** guarda POV: se
 devuelve derivado del primer personaje y marcado como tal.
+
+`yw_history` y `tr_history` devuelven el historial de cambios del guion: quién
+editó, cuándo y qué se cambió. Ni yWriter ni Trelby guardan historial, así que
+la capa MCP lleva su propio registro (un JSONL por guion en
+`~/guiones/historial`, configurable con `GUIONES_HISTORY_DIR`); cada entrada
+incluye la marca de tiempo, el autor, la operación, el hash y el tamaño del
+archivo antes y después, las líneas añadidas y quitadas y la ruta del respaldo
+que permite deshacer el cambio. El autor es el que indica el cliente en el
+parámetro `author` de la escritura, o el nombre del cliente MCP.
 
 `yw_search` admite filtros que se pueden usar sin texto: `character` (escenas
 con ese personaje), `location` (escenas en esa localización) y `mood`
@@ -66,12 +75,12 @@ personaje y `yw_screen_time` estima su tiempo en pantalla; como yWriter no
 marca quién habla, las palabras de la escena se atribuyen al personaje que
 aparece en ella, y el resultado va etiquetado como estimación.
 
-### `trelby-mcp` (21)
+### `trelby-mcp` (22)
 
 | Lectura | Escritura |
 |---|---|
 | `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
-| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`, `tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods` | |
+| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`, `tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods`, `tr_history` | |
 
 `tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
 sin tocar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
@@ -196,7 +205,7 @@ de omitirse en silencio.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (19 tools) y `trelby-mcp` (21 tools).
+`ywriter-mcp` (20 tools) y `trelby-mcp` (22 tools).
 
 ```bash
 python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp

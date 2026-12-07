@@ -21,6 +21,7 @@ from mcp.server.fastmcp import FastMCP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from scriptio import history  # noqa: E402
 from scriptio.safety import (  # noqa: E402
     ScriptSafetyError,
     atomic_write_bytes,
@@ -50,11 +51,32 @@ def _load(path: str) -> TrelbyScript:
     return TrelbyScript.load(resolved)
 
 
-def _commit(script: TrelbyScript) -> dict:
+def _commit(script: TrelbyScript, action: str, author: str = "") -> dict:
     check_edit_preconditions(script.path, APP_NAMES)
+    before = script.path.read_bytes()
     backup = make_backup(script.path)
-    atomic_write_bytes(script.path, script.to_bytes())
-    return {"ok": True, "path": str(script.path), "backup": str(backup)}
+    data = script.to_bytes()
+    atomic_write_bytes(script.path, data)
+    entry = history.append_entry(
+        script.path,
+        action=action,
+        author=history.detect_author(explicit=author),
+        before=before,
+        after=data,
+        backup=str(backup),
+    )
+    return {
+        "ok": True,
+        "path": str(script.path),
+        "backup": str(backup),
+        "history": {
+            "ts": entry["ts"],
+            "author": entry["author"],
+            "action": entry["action"],
+            "added_lines": entry["added_lines"],
+            "removed_lines": entry["removed_lines"],
+        },
+    }
 
 
 @mcp.tool()
@@ -209,20 +231,35 @@ def tr_compare_scripts(path: str, other_path: str) -> dict:
 
 
 @mcp.tool()
-def tr_set_scene_heading(path: str, scene_number: int, heading: str) -> dict:
+def tr_history(path: str, limit: int = 50) -> list[dict]:
+    """Historial de cambios del guion: quien, cuando y que se cambio.
+
+    El historial no lo guarda Trelby: lo lleva la capa MCP en un archivo
+    externo (JSONL) con una entrada por escritura.
+    """
+    resolved = resolve_script(path, EXTENSIONS)
+    return history.read_entries(resolved, limit)
+
+
+@mcp.tool()
+def tr_set_scene_heading(
+    path: str, scene_number: int, heading: str, author: str = ""
+) -> dict:
     """Cambia el encabezado de una escena."""
     script = _load(path)
     result = script.set_scene_heading(scene_number, heading)
-    result.update(_commit(script))
+    result.update(_commit(script, "tr_set_scene_heading", author))
     return result
 
 
 @mcp.tool()
-def tr_update_element(path: str, element_index: int, lines: list[str]) -> dict:
+def tr_update_element(
+    path: str, element_index: int, lines: list[str], author: str = ""
+) -> dict:
     """Reemplaza el texto de un elemento (mismo tipo de linea) por las lineas dadas."""
     script = _load(path)
     result = script.update_element(element_index, list(lines))
-    result.update(_commit(script))
+    result.update(_commit(script, "tr_update_element", author))
     return result
 
 
@@ -233,11 +270,12 @@ def tr_append_element(
     text: str,
     element_type: str = "action",
     after: bool = True,
+    author: str = "",
 ) -> dict:
     """Anade un elemento nuevo despues (o antes) de un elemento existente."""
     script = _load(path)
     result = script.append_element(element_index, text, element_type, after)
-    result.update(_commit(script))
+    result.update(_commit(script, "tr_append_element", author))
     return result
 
 
@@ -248,21 +286,22 @@ def tr_insert_scene(
     body: str = "",
     after_scene_number: int = 0,
     element_type: str = "action",
+    author: str = "",
 ) -> dict:
     """Inserta una escena nueva. after_scene_number=0 la anade al final."""
     script = _load(path)
     after = None if not after_scene_number else after_scene_number
     result = script.insert_scene(after, heading, body, element_type)
-    result.update(_commit(script))
+    result.update(_commit(script, "tr_insert_scene", author))
     return result
 
 
 @mcp.tool()
-def tr_delete_element(path: str, element_index: int) -> dict:
+def tr_delete_element(path: str, element_index: int, author: str = "") -> dict:
     """Elimina un elemento del guion."""
     script = _load(path)
     result = script.delete_element(element_index)
-    result.update(_commit(script))
+    result.update(_commit(script, "tr_delete_element", author))
     return result
 
 

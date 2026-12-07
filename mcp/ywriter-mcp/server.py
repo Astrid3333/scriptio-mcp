@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scriptio import safety  # noqa: E402
+from scriptio import history, safety  # noqa: E402
 from yw7 import Yw7Error, Yw7Project  # noqa: E402
 
 mcp = FastMCP(
@@ -46,6 +46,8 @@ def _commit(
     path: str,
     project: Yw7Project,
     result: dict,
+    action: str = "",
+    author: str = "",
 ) -> dict:
     """Respaldar y escribir de forma atomica."""
     pre = safety.check_edit_preconditions(project.path, APP_NAMES)
@@ -53,10 +55,30 @@ def _commit(
         raise Yw7Error(
             "Escritura cancelada. Motivos:\n- " + "\n- ".join(pre.problems)
         )
+    before = project.path.read_bytes()
     data = project.to_bytes()
     backup = safety.make_backup(project.path)
     safety.atomic_write_bytes(project.path, data)
-    out = {"ok": True, "path": str(project.path), "backup": str(backup)}
+    entry = history.append_entry(
+        project.path,
+        action=action,
+        author=history.detect_author(explicit=author),
+        before=before,
+        after=data,
+        backup=str(backup),
+    )
+    out = {
+        "ok": True,
+        "path": str(project.path),
+        "backup": str(backup),
+        "history": {
+            "ts": entry["ts"],
+            "author": entry["author"],
+            "action": entry["action"],
+            "added_lines": entry["added_lines"],
+            "removed_lines": entry["removed_lines"],
+        },
+    }
     out.update(result)
     return out
 
@@ -187,6 +209,17 @@ def yw_stats(path: str) -> dict:
 
 
 @mcp.tool()
+def yw_history(path: str, limit: int = 50) -> list[dict]:
+    """Historial de cambios del proyecto: quien, cuando y que se cambio.
+
+    El historial no lo guarda yWriter: lo lleva la capa MCP en un archivo
+    externo (JSONL) con una entrada por escritura.
+    """
+    resolved = safety.resolve_script(path, EXTENSIONS)
+    return history.read_entries(resolved, limit)
+
+
+@mcp.tool()
 def yw_update_scene(
     path: str,
     scene_id: str,
@@ -196,6 +229,7 @@ def yw_update_scene(
     content: str | None = None,
     status: str | None = None,
     chapter_id: str | None = None,
+    author: str = "",
 ) -> dict:
     """Actualiza campos de una escena. Solo se modifican los campos indicados (None = no tocar)."""
     project = _load(path)
@@ -208,15 +242,21 @@ def yw_update_scene(
         status=status,
         chapter_id=chapter_id,
     )
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_update_scene", author)
 
 
 @mcp.tool()
-def yw_append_scene(path: str, scene_id: str, text: str, separator: str = "\n\n") -> dict:
+def yw_append_scene(
+    path: str,
+    scene_id: str,
+    text: str,
+    separator: str = "\n\n",
+    author: str = "",
+) -> dict:
     """Anade texto al final del guion de una escena."""
     project = _load(path)
     result = project.append_scene_content(scene_id, text, separator)
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_append_scene", author)
 
 
 @mcp.tool()
@@ -228,6 +268,7 @@ def yw_create_scene(
     desc: str = "",
     status: str = "",
     after_scene_id: str | None = None,
+    author: str = "",
 ) -> dict:
     """Crea una escena nueva al final del proyecto (o justo despues de after_scene_id)."""
     project = _load(path)
@@ -239,7 +280,7 @@ def yw_create_scene(
         status=status,
         after_scene_id=after_scene_id,
     )
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_create_scene", author)
 
 
 @mcp.tool()
@@ -248,11 +289,12 @@ def yw_update_chapter(
     chapter_id: str,
     title: str | None = None,
     desc: str | None = None,
+    author: str = "",
 ) -> dict:
     """Actualiza el titulo o la descripcion de un capitulo."""
     project = _load(path)
     result = project.update_chapter(chapter_id, title=title, desc=desc)
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_update_chapter", author)
 
 
 @mcp.tool()
@@ -268,6 +310,7 @@ def yw_set_scene_metadata(
     variables_escena: dict[str, str] | None = None,
     linea_temporal: dict[str, str] | None = None,
     estructura: dict[str, str] | None = None,
+    author: str = "",
 ) -> dict:
     """Escribe los metadatos narrativos de una escena.
 
@@ -290,31 +333,35 @@ def yw_set_scene_metadata(
         linea_temporal=linea_temporal,
         estructura=estructura,
     )
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_set_scene_metadata", author)
 
 
 @mcp.tool()
-def yw_set_scene_status(path: str, scene_id: str, status: str) -> dict:
+def yw_set_scene_status(
+    path: str, scene_id: str, status: str, author: str = ""
+) -> dict:
     """Cambia el estado de una escena (Not Started, Draft, Revised, Proofed, Done)."""
     project = _load(path)
     result = project.update_scene(scene_id, status=status)
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_set_scene_status", author)
 
 
 @mcp.tool()
-def yw_set_scene_characters(path: str, scene_id: str, character_ids: list[str]) -> dict:
+def yw_set_scene_characters(
+    path: str, scene_id: str, character_ids: list[str], author: str = ""
+) -> dict:
     """Fija la lista de personajes que aparecen en una escena."""
     project = _load(path)
     result = project.set_scene_characters(scene_id, character_ids)
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_set_scene_characters", author)
 
 
 @mcp.tool()
-def yw_delete_scene(path: str, scene_id: str) -> dict:
+def yw_delete_scene(path: str, scene_id: str, author: str = "") -> dict:
     """Elimina una escena del proyecto y la quita de su capitulo."""
     project = _load(path)
     result = project.delete_scene(scene_id)
-    return _commit(path, project, result)
+    return _commit(path, project, result, "yw_delete_scene", author)
 
 
 if __name__ == "__main__":

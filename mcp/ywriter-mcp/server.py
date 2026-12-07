@@ -4,7 +4,7 @@
 Herramientas de solo lectura:
     yw_project_info, yw_list_scenes, yw_read_scene, yw_list_chapters,
     yw_list_characters, yw_list_locations, yw_search,
-    yw_get_scene_metadata, yw_stats
+    yw_get_scene_metadata, yw_stats, yw_character_scenes, yw_screen_time
 
 Herramientas de escritura (crean respaldo fechado antes de tocar el archivo y
 se niegan a escribir si el proyecto esta abierto o acaba de ser modificado):
@@ -114,12 +114,45 @@ def yw_list_locations(path: str) -> list[dict]:
 
 
 @mcp.tool()
-def yw_search(path: str, query: str, scope: str = "all") -> list[dict]:
+def yw_search(
+    path: str,
+    query: str = "",
+    scope: str = "all",
+    character: str = "",
+    location: str = "",
+    mood: str = "",
+) -> list[dict]:
     """Busca un texto en escenas, personajes y localizaciones.
 
     scope: all, title, desc, notes, content, character, location.
+
+    Filtros opcionales (se pueden usar solos, sin texto):
+      * character: solo escenas con ese personaje (por nombre o id);
+      * location: solo escenas en esa localizacion;
+      * mood: solo escenas cuyo texto menciona ese estado de animo
+        (heuristica; yWriter no lo guarda como campo).
     """
-    return _load(path).search(query, scope)
+    return _load(path).search(query, scope, character, location, mood)
+
+
+@mcp.tool()
+def yw_character_scenes(path: str) -> dict:
+    """Escenas en las que aparece cada personaje, con sus palabras.
+
+    yWriter no marca quien habla: las palabras de la escena se atribuyen al
+    personaje que aparece en ella como estimacion.
+    """
+    return _load(path).character_scenes()
+
+
+@mcp.tool()
+def yw_screen_time(path: str) -> dict:
+    """Tiempo en pantalla estimado por personaje.
+
+    Estimacion propia (130 palabras por minuto repartidas entre los
+    personajes de cada escena); yWriter no calcula el tiempo en pantalla.
+    """
+    return _load(path).screen_time()
 
 
 @mcp.tool()

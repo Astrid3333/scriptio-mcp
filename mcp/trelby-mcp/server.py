@@ -3,6 +3,7 @@
 Herramientas de solo lectura:
   tr_info, tr_read_screenplay, tr_list_scenes, tr_read_scene,
   tr_scene_content, tr_list_characters, tr_search, tr_get_config, tr_stats,
+  tr_character_report, tr_screen_time, tr_character_dialogues, tr_moods,
   tr_export (escribe una copia exportada, no toca el .trelby),
   tr_import (convierte fountain, fdx o celtx a un .trelby nuevo),
   tr_compare_scripts (compara dos guiones)
@@ -101,9 +102,59 @@ def tr_list_characters(path: str) -> list[dict]:
 
 
 @mcp.tool()
-def tr_search(path: str, query: str, element_type: str = "") -> list[dict]:
-    """Busca texto en el guion. element_type opcional: scene, action, dialogue..."""
-    return _load(path).search(query, element_type or None)
+def tr_search(
+    path: str,
+    query: str,
+    element_type: str = "",
+    character: str = "",
+    location: str = "",
+    mood: str = "",
+) -> list[dict]:
+    """Busca texto en el guion.
+
+    Filtros opcionales: element_type (scene, action, dialogue...), character
+    (solo lo que dice ese personaje), location (escenas cuyo encabezado la
+    contiene) y mood (acotaciones que mencionan ese estado de animo; es una
+    heuristica, el formato no lo guarda).
+    """
+    return _load(path).search(
+        query,
+        element_type or None,
+        character or None,
+        location or None,
+        mood or None,
+    )
+
+
+@mcp.tool()
+def tr_character_report(path: str) -> dict:
+    """Reparto por personaje: intervenciones, lineas de dialogo, palabras y escenas.
+
+    Son los mismos datos que calcula el "Character report" de Trelby.
+    """
+    return _load(path).character_report()
+
+
+@mcp.tool()
+def tr_screen_time(path: str) -> dict:
+    """Tiempo en pantalla estimado por personaje.
+
+    Es una estimacion propia (palabras por minuto y segundos por
+    intervencion); Trelby no calcula el tiempo en pantalla.
+    """
+    return _load(path).screen_time()
+
+
+@mcp.tool()
+def tr_character_dialogues(path: str, character: str) -> list[dict]:
+    """Devuelve las intervenciones de un personaje, con su escena y sus acotaciones."""
+    return _load(path).character_dialogues(character)
+
+
+@mcp.tool()
+def tr_moods(path: str) -> list[dict]:
+    """Estados de animo detectados en las acotaciones del guion (heuristica)."""
+    return _load(path).moods()
 
 
 @mcp.tool()

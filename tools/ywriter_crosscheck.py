@@ -225,19 +225,45 @@ def main() -> int:
                 f"{len(mine['chapters'])} capitulos, {len(mine['characters'])} "
                 "personajes coinciden con PyWriter"
             )
+        else:
+            failures += 1
+            print(f"ERR {path.name}: los datos leidos no coinciden con PyWriter")
+            for section in (
+                "title",
+                "author",
+                "scenes",
+                "chapters",
+                "characters",
+                "locations",
+            ):
+                if mine[section] != expected[section]:
+                    print(f"   difiere la seccion {section}")
+                    if isinstance(expected[section], dict):
+                        for key2 in expected[section]:
+                            if mine[section].get(key2) != expected[section][key2]:
+                                print(f"      {key2}:")
+                                print(f"        PyWriter: {expected[section][key2]}")
+                                print(f"        propio:    {mine[section].get(key2)}")
+                                break
             continue
-        failures += 1
-        print(f"ERR {path.name}: los datos leidos no coinciden con PyWriter")
-        for section in ("title", "author", "scenes", "chapters", "characters", "locations"):
-            if mine[section] != expected[section]:
-                print(f"   difiere la seccion {section}")
-                if isinstance(expected[section], dict):
-                    for key2 in expected[section]:
-                        if mine[section].get(key2) != expected[section][key2]:
-                            print(f"      {key2}:")
-                            print(f"        PyWriter: {expected[section][key2]}")
-                            print(f"        propio:    {mine[section].get(key2)}")
-                            break
+        # El reparto por personaje se deriva de las escenas de cada personaje:
+        # comprobamos que la inversion coincide con el mapa de PyWriter.
+        inverse: dict[str, list[str]] = {}
+        for scene_id, scene in expected["scenes"].items():
+            for cid in scene["characters"]:
+                inverse.setdefault(cid, []).append(scene_id)
+        report = project.character_scenes()
+        ours = {entry["character_id"]: sorted(entry["scene_ids"]) for entry in report["characters"]}
+        if ours != {cid: sorted(sids) for cid, sids in inverse.items()}:
+            failures += 1
+            print(
+                f"ERR {path.name}: el reparto por personaje no coincide con "
+                "PyWriter"
+            )
+            continue
+        print(
+            f"     el reparto por {len(ours)} personajes coincide con PyWriter"
+        )
     return 1 if failures else 0
 
 

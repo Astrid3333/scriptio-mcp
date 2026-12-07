@@ -419,5 +419,75 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("+") for line in diff))
 
 
+class CharacterReportTests(unittest.TestCase):
+    def setUp(self):
+        self.script = TrelbyScript.load(FIXTURE)
+
+    def test_report_counts_speeches_words_and_scenes(self):
+        report = self.script.character_report()
+        self.assertEqual(len(report["characters"]), 1)
+        entry = report["characters"][0]
+        self.assertEqual(entry["name"], "ANA")
+        self.assertEqual(entry["speeches"], 1)
+        self.assertEqual(entry["dialogue_lines"], 1)
+        self.assertEqual(entry["words"], 6)
+        self.assertEqual(entry["scene_count"], 1)
+
+    def test_report_totals_match_the_sum_of_the_characters(self):
+        report = self.script.character_report()
+        self.assertEqual(
+            report["total_words"], sum(c["words"] for c in report["characters"])
+        )
+        self.assertEqual(
+            report["total_speeches"], sum(c["speeches"] for c in report["characters"])
+        )
+
+    def test_words_are_split_like_trelby(self):
+        from trelby_format import split_to_words
+
+        self.assertEqual(split_to_words("don't"), ["don't"])
+        self.assertEqual(split_to_words("guion--guion"), ["guion", "guion"])
+        self.assertEqual(split_to_words("Hola, mundo."), ["Hola", "mundo"])
+
+    def test_screen_time_is_labelled_as_an_estimate(self):
+        result = self.script.screen_time()
+        self.assertIn("estimacion", result["note"])
+        self.assertEqual(len(result["characters"]), 1)
+        self.assertGreater(result["characters"][0]["minutes_estimate"], 0)
+
+    def test_character_dialogues_lists_the_speech(self):
+        speeches = self.script.character_dialogues("ANA")
+        self.assertEqual(len(speeches), 1)
+        self.assertEqual(speeches[0]["scene"], "INT. HABITACION - DIA")
+        self.assertIn("No hay nadie aqui", speeches[0]["dialogue"])
+        self.assertEqual(speeches[0]["words"], 6)
+
+    def test_character_dialogues_of_an_unknown_character_is_empty(self):
+        self.assertEqual(self.script.character_dialogues("NOBODY"), [])
+
+    def test_search_by_character_returns_only_that_speech(self):
+        hits = self.script.search("", character="ANA")
+        types = {hit["element_type"] for hit in hits}
+        self.assertEqual(types, {"character", "dialogue", "parenthetical"})
+        self.assertTrue(all(hit["scene"] == "INT. HABITACION - DIA" for hit in hits))
+
+    def test_search_by_location_filters_by_scene_heading(self):
+        hits = self.script.search("", location="HABITACION")
+        self.assertGreater(len(hits), 0)
+        self.assertEqual(self.script.search("", location="PLAYA"), [])
+
+    def test_search_by_mood_uses_the_parentheticals(self):
+        hits = self.script.search("", mood="nervioso")
+        self.assertEqual(hits, [])
+        self.script.elements[6].lines[0].text = "(nerviosa)"
+        hits = self.script.search("", mood="nervioso")
+        self.assertGreater(len(hits), 0)
+
+    def test_moods_lists_detected_states(self):
+        self.script.elements[6].lines[0].text = "(enfadada)"
+        moods = self.script.moods()
+        self.assertEqual(moods, [{"mood": "enfadado", "count": 1}])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

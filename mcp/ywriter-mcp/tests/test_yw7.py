@@ -220,6 +220,66 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(stats["scenes_without_content"], 1)
 
 
+class SearchFilterTests(unittest.TestCase):
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_search_without_text_or_filter_fails(self):
+        with self.assertRaises(Yw7Error):
+            self.project.search("")
+
+    def test_search_by_character_returns_only_that_scenes(self):
+        hits = self.project.search("", character="ANA")
+        scene_ids = {hit["id"] for hit in hits if hit["kind"] == "scene"}
+        self.assertEqual(scene_ids, {"1"})
+        self.assertNotIn(
+            "BRUNO", [hit["title"] for hit in hits if hit["kind"] == "character"]
+        )
+
+    def test_search_by_location_returns_only_that_scenes(self):
+        hits = self.project.search("", location="HABITACION")
+        scene_ids = {hit["id"] for hit in hits if hit["kind"] == "scene"}
+        self.assertEqual(scene_ids, {"1"})
+
+    def test_search_by_location_unknown_returns_nothing(self):
+        hits = self.project.search("", location="PLAYA")
+        self.assertEqual([h for h in hits if h["kind"] == "scene"], [])
+
+    def test_search_by_mood_uses_the_scene_text(self):
+        self.project.update_scene("1", content="Ana esta muy enfadada.")
+        hits = self.project.search("", mood="enfadado")
+        scene_ids = {hit["id"] for hit in hits if hit["kind"] == "scene"}
+        self.assertEqual(scene_ids, {"1"})
+
+    def test_search_combines_text_and_filters(self):
+        hits = self.project.search("habitacion", character="ANA")
+        self.assertTrue(all(hit["id"] == "1" for hit in hits))
+
+
+class CharacterSceneTests(unittest.TestCase):
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_character_scenes_counts_scenes_and_words(self):
+        report = self.project.character_scenes()
+        names = [c["name"] for c in report["characters"]]
+        self.assertEqual(sorted(names), ["ANA", "BRUNO"])
+        for entry in report["characters"]:
+            self.assertEqual(entry["scenes"], 1)
+            self.assertEqual(entry["words"], 9)
+
+    def test_character_scenes_note_explains_the_estimate(self):
+        report = self.project.character_scenes()
+        self.assertIn("no marca quien habla", report["note"])
+
+    def test_screen_time_is_labelled_as_an_estimate(self):
+        result = self.project.screen_time()
+        self.assertIn("Estimacion", result["note"])
+        self.assertEqual(len(result["characters"]), 2)
+        for entry in result["characters"]:
+            self.assertGreater(entry["minutes_estimate"], 0)
+
+
 class EditTests(unittest.TestCase):
     def setUp(self):
         self.path = FIXTURE

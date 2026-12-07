@@ -16,20 +16,8 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from trelby_format import ScriptLine, TrelbyError, TrelbyScript
+from trelby_format import TrelbyError, TrelbyScript, canonical_lines, styles
 
-# Nombre del tipo en la configuracion de Trelby ("Act break" lleva espacio).
-CONFIG_TYPE_NAMES = {
-    "scene": "Scene",
-    "action": "Action",
-    "character": "Character",
-    "dialogue": "Dialogue",
-    "parenthetical": "Parenthetical",
-    "transition": "Transition",
-    "shot": "Shot",
-    "act_break": "Act break",
-    "note": "Note",
-}
 
 # Tipos de linea de Trelby (numeros que usa la aplicacion).
 LT_SCENE = 1
@@ -43,32 +31,6 @@ LT_NOTE = 8
 LT_ACTBREAK = 9
 
 
-@dataclass
-class ElementStyle:
-    """Tipografia de un tipo de elemento, como la usa Trelby."""
-
-    indent: int = 0
-    before_spacing: int = 0
-    intra_spacing: int = 0
-    width: int = 60
-    export_caps: bool = False
-    export_bold: bool = False
-    export_italic: bool = False
-    export_underlined: bool = False
-
-
-# Valores por defecto de Trelby 2.4 (trelby/config.py).
-DEFAULT_STYLES = {
-    "scene": ElementStyle(0, 10, 0, 60, export_caps=True),
-    "action": ElementStyle(0, 10, 0, 60),
-    "character": ElementStyle(22, 10, 0, 38, export_caps=True),
-    "dialogue": ElementStyle(10, 0, 0, 35),
-    "parenthetical": ElementStyle(16, 0, 0, 25),
-    "transition": ElementStyle(45, 10, 0, 20, export_caps=True),
-    "shot": ElementStyle(0, 10, 0, 60, export_caps=True),
-    "act_break": ElementStyle(25, 10, 0, 10, export_caps=True, export_underlined=True),
-    "note": ElementStyle(5, 10, 0, 55, export_italic=True),
-}
 
 FDX_TYPE_NAMES = {
     LT_SCENE: "Scene Heading",
@@ -139,34 +101,6 @@ def _type_code(type_name: str) -> int:
             return code
     raise TrelbyError(f"Tipo de elemento desconocido: {type_name}")
 
-
-def styles(script: TrelbyScript) -> dict[str, ElementStyle]:
-    """Tipografia de cada tipo, con los ajustes del archivo si los hay."""
-    result = {name: ElementStyle(**vars(style)) for name, style in DEFAULT_STYLES.items()}
-    values = script.config().get("Config", {}).get("values", {})
-    for name, config_name in CONFIG_TYPE_NAMES.items():
-        style = result[name]
-        for key, attr in (
-            ("Indent", "indent"),
-            ("BeforeSpacing", "before_spacing"),
-            ("IntraSpacing", "intra_spacing"),
-            ("Width", "width"),
-        ):
-            value = values.get(f"Element/{config_name}/{key}")
-            if isinstance(value, (int, float)):
-                setattr(style, attr, int(value))
-        for key, attr in (
-            ("AllCaps", "export_caps"),
-            ("Bold", "export_bold"),
-            ("Italic", "export_italic"),
-            ("Underlined", "export_underlined"),
-        ):
-            value = values.get(f"Element/{config_name}/Export/{key}")
-            if value is None:
-                value = values.get(f"Element/{config_name}/{key}")
-            if isinstance(value, bool):
-                setattr(style, attr, value)
-    return result
 
 
 def _unescape_strings(text: str) -> list[str]:
@@ -287,60 +221,6 @@ def elements_as_list(script: TrelbyScript) -> list[tuple[int, str]]:
             out.append((code, text))
     return out
 
-
-def _wrap_text(text: str, width: int, is_paren: bool) -> list[tuple[str, str]]:
-    """Reparte el texto de un elemento en lineas, como el wrapLine de Trelby.
-
-    Devuelve pares (salto de linea, texto): ">" une con un espacio, "&" une
-    sin espacio y "." cierra el elemento.
-    """
-    out: list[tuple[str, str]] = []
-    while True:
-        limit = width - 1 if (is_paren and out) else width
-        if len(text) <= limit:
-            out.append((".", text))
-            return out
-        index = text.rfind(" ", 0, limit + 1)
-        if index == limit:
-            index += 1
-            while text[index : index + 1] == " ":
-                index += 1
-            if index == len(text):
-                out.append((".", text))
-                return out
-            out.append((">", text[0 : index - 1]))
-            text = text[index:]
-        elif index >= 0:
-            out.append((">", text[0:index]))
-            text = text[index + 1 :]
-        else:
-            out.append(("&", text[0:limit]))
-            text = text[limit:]
-
-
-def canonical_lines(script: TrelbyScript) -> tuple[list[ScriptLine], set[int]]:
-    """Lineas del guion en la disposicion canonica de Trelby.
-
-    Trelby reajusta el texto de cada elemento al ancho configurado al abrir
-    el archivo; aqui se hace lo mismo, para que las exportaciones coincidan
-    con las de la aplicacion incluso si el archivo guarda otros saltos.
-
-    Devuelve las lineas y los indices de la primera linea de cada elemento.
-    """
-    style_map = styles(script)
-    out: list[ScriptLine] = []
-    element_starts: set[int] = set()
-    for element in script.elements:
-        style = style_map[element.type]
-        text = element.rendered
-        if style.export_caps:
-            text = text.upper()
-        element_starts.add(len(out))
-        for lb, chunk in _wrap_text(
-            text, style.width, element.type == "parenthetical"
-        ):
-            out.append(ScriptLine(lb, element.lines[0].lt, chunk))
-    return out, element_starts
 
 
 def export_text(script: TrelbyScript) -> str:

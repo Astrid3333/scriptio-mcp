@@ -17,10 +17,15 @@ from __future__ import annotations
 
 import difflib
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lxml import etree
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scriptio.moods import detect_moods  # noqa: E402
 
 SCENE_STATUSES = (
     "Not Started",
@@ -678,13 +683,158 @@ class Yw7Project:
             "scenes_with_outcome": sum(1 for s in scenes if s.outcome),
         }
 
-    def search(self, query: str, scope: str = "all") -> list[dict]:
-        """Busca texto en titulos, descripciones, notas y contenido."""
-        if not query:
-            raise Yw7Error("La busqueda necesita un texto.")
+    def _filter_scenes(
+        self, character: str = "", location: str = "", mood: str = ""
+    ) -> set[str] | None:
+        """Ids de escena que pasan los filtros; None si no hay ningun filtro.
+
+        `character` y `location` se comparan con el titulo o con el id de los
+        elementos; `mood` busca la palabra en el texto de la escena (es una
+        heuristica: el formato no guarda el estado de animo).
+        """
+        if not character and not location and not mood:
+            return None
+        char_ids = set()
+        if character:
+            needle = character.lower()
+            for ch in self.characters():
+                if needle in (ch.id.lower(), ch.title.lower()):
+                    char_ids.add(ch.id)
+        loc_ids = set()
+        if location:
+            needle = location.lower()
+            for loc in self.locations():
+                if needle in (loc.id.lower(), loc.title.lower()):
+                    loc_ids.add(loc.id)
+        selected = set()
+        for scene in self.scenes():
+            if character and not char_ids.intersection(scene.character_ids):
+                continue
+            if location and not loc_ids.intersection(scene.location_ids):
+                continue
+            if mood:
+                text = " ".join(
+                    [scene.title, scene.desc, scene.notes, scene.content]
+                )
+                if mood.lower() not in detect_moods(text):
+                    continue
+            selected.add(scene.id)
+        return selected
+
+    def character_scenes(self) -> dict:
+        """Escenas en las que aparece cada personaje.
+
+        yWriter guarda el texto de escena sin tipo: no se puede separar lo que
+        dice un personaje de la accion, asi que las palabras de la escena se
+        atribuyen al personaje como estimacion.
+        """
+        scenes = self.scenes()
+        names = {c.id: c.title for c in self.characters()}
+        per_character: dict[str, dict] = {}
+        for scene in scenes:
+            words = len(scene.content.split())
+            for cid in scene.character_ids:
+                entry = per_character.setdefault(
+                    cid,
+                    {
+                        "character_id": cid,
+                        "name": names.get(cid, ""),
+                        "scenes": 0,
+                        "words": 0,
+                        "scene_ids": [],
+                    },
+                )
+                entry["scenes"] += 1
+                entry["words"] += words
+                entry["scene_ids"].append(scene.id)
+        return {
+            "characters": sorted(
+                per_character.values(), key=lambda e: (-e["words"], e["name"])
+            ),
+            "note": (
+                "Las palabras son las de las escenas completas en las que "
+                "aparece el personaje: yWriter no marca quien habla."
+            ),
+        }
+
+    def screen_time(self) -> dict:
+        """Tiempo en pantalla estimado por personaje.
+
+        Estimacion propia: se reparten las palabras de cada escena entre los
+        personajes que aparecen en ella (130 palabras por minuto y 2 s por
+        intervencion). yWriter no calcula el tiempo en pantalla.
+        """
+        scenes = self.scenes()
+        names = {c.id: c.title for c in self.characters()}
+        per_character: dict[str, dict] = {}
+        for scene in scenes:
+            words = len(scene.content.split())
+            minutes = words / 130
+            if scene.character_ids:
+                share = minutes / len(scene.character_ids)
+            else:
+                share = 0.0
+            for cid in scene.character_ids:
+                entry = per_character.setdefault(
+                    cid,
+                    {
+                        "character_id": cid,
+                        "name": names.get(cid, ""),
+                        "scenes": 0,
+                        "words": 0,
+                        "minutes_estimate": 0.0,
+                    },
+                )
+                entry["scenes"] += 1
+                entry["words"] += words
+                entry["minutes_estimate"] += share
+        for entry in per_character.values():
+            entry["minutes_estimate"] = round(entry["minutes_estimate"], 2)
+        return {
+            "characters": sorted(
+                per_character.values(),
+                key=lambda e: (-e["minutes_estimate"], e["name"]),
+            ),
+            "note": (
+                "Estimacion: 130 palabras por minuto repartidas entre los "
+                "personajes de cada escena; yWriter no calcula tiempo en pantalla."
+            ),
+        }
+
+    def search(
+        self,
+        query: str,
+        scope: str = "all",
+        character: str = "",
+        location: str = "",
+        mood: str = "",
+    ) -> list[dict]:
+        """Busca texto en titulos, descripciones, notas y contenido.
+
+        Filtros opcionales: `character` (escenas con ese personaje), `location`
+        (escenas en esa localizacion) y `mood` (escenas cuyo texto menciona ese
+        estado de animo; es una heuristica, el formato no lo guarda).
+        """
+        if not query and not (character or location or mood):
+            raise Yw7Error("La busqueda necesita un texto o un filtro.")
         needle = query.lower()
+        allowed_scenes = self._filter_scenes(character, location, mood)
+        char_ids = set()
+        if character:
+            needle_char = character.lower()
+            for ch in self.characters():
+                if needle_char in (ch.id.lower(), ch.title.lower()):
+                    char_ids.add(ch.id)
+        loc_ids = set()
+        if location:
+            needle_loc = location.lower()
+            for loc in self.locations():
+                if needle_loc in (loc.id.lower(), loc.title.lower()):
+                    loc_ids.add(loc.id)
         hits: list[dict] = []
         for scene in self.scenes():
+            if allowed_scenes is not None and scene.id not in allowed_scenes:
+                continue
             fields = {
                 "title": scene.title,
                 "desc": scene.desc,
@@ -709,8 +859,19 @@ class Yw7Project:
                             "excerpt": self._excerpt(value, needle),
                         }
                     )
+        scene_char_ids: set[str] = set()
+        scene_loc_ids: set[str] = set()
+        if allowed_scenes is not None:
+            for scene in self.scenes():
+                if scene.id in allowed_scenes:
+                    scene_char_ids.update(scene.character_ids)
+                    scene_loc_ids.update(scene.location_ids)
         if scope in ("all", "character", "characters"):
             for ch in self.characters():
+                if character and ch.id not in char_ids:
+                    continue
+                if not character and allowed_scenes is not None and ch.id not in scene_char_ids:
+                    continue
                 for name, value in (("title", ch.title), ("bio", ch.bio)):
                     if value and needle in value.lower():
                         hits.append(
@@ -725,6 +886,10 @@ class Yw7Project:
                         )
         if scope in ("all", "location", "locations"):
             for loc in self.locations():
+                if location and loc.id not in loc_ids:
+                    continue
+                if not location and allowed_scenes is not None and loc.id not in scene_loc_ids:
+                    continue
                 for name, value in (("title", loc.title), ("desc", loc.desc)):
                     if value and needle in value.lower():
                         hits.append(

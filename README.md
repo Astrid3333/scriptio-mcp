@@ -45,12 +45,12 @@ intérprete.
 
 ## Herramientas
 
-### `ywriter-mcp` (17)
+### `ywriter-mcp` (19)
 
 | Lectura | Escritura |
 |---|---|
 | `yw_project_info`, `yw_list_scenes`, `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`, `yw_list_locations`, `yw_search` | `yw_update_scene`, `yw_append_scene`, `yw_create_scene`, `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene` |
-| `yw_get_scene_metadata`, `yw_stats` | `yw_set_scene_metadata` |
+| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time` | `yw_set_scene_metadata` |
 
 `yw_get_scene_metadata` devuelve los campos de escena que yWriter 7 guarda de
 verdad (objetivo, conflicto, desenlace, etiquetas, hora, línea temporal,
@@ -58,12 +58,20 @@ reacción, subtrama, campos libres) y `yw_stats` cuenta escenas, capítulos,
 personajes, palabras y páginas estimadas. La escena **no** guarda POV: se
 devuelve derivado del primer personaje y marcado como tal.
 
-### `trelby-mcp` (17)
+`yw_search` admite filtros que se pueden usar sin texto: `character` (escenas
+con ese personaje), `location` (escenas en esa localización) y `mood`
+(escenas cuyo texto menciona ese estado de ánimo; es una heurística, porque
+el formato no lo guarda). `yw_character_scenes` lista las escenas de cada
+personaje y `yw_screen_time` estima su tiempo en pantalla; como yWriter no
+marca quién habla, las palabras de la escena se atribuyen al personaje que
+aparece en ella, y el resultado va etiquetado como estimación.
+
+### `trelby-mcp` (21)
 
 | Lectura | Escritura |
 |---|---|
 | `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
-| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts` | |
+| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`, `tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods` | |
 
 `tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
 sin tocar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
@@ -82,6 +90,15 @@ portada, y Trelby relee sin cambios el `.trelby` generado.
 iguales, cambiados, añadidos y eliminados, palabras añadidas y quitadas), el
 detalle elemento a elemento y el diff unificado del texto, que es el mismo
 que usa la comparación de Trelby.
+
+`tr_character_report` devuelve el reparto por personaje (intervenciones, líneas
+de diálogo, palabras y escenas) con los mismos datos que el *Character report*
+de Trelby: la verificación cruzada comprueba que coinciden personaje a
+personaje. `tr_screen_time` estima el tiempo en pantalla (Trelby no lo
+calcula), `tr_character_dialogues` devuelve las intervenciones de un personaje
+con su escena y sus acotaciones, y `tr_moods` lista los estados de ánimo
+detectados en las acotaciones. `tr_search` admite los mismos filtros que en
+yWriter: `character`, `location` y `mood`.
 
 **Nota de tipos**: algunos clientes MCP serializan los números como texto. En
 `ywriter`, `scene_id` debe enviarse como **string** (`"1"`); con `int` el SDK
@@ -179,7 +196,7 @@ de omitirse en silencio.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (17 tools) y `trelby-mcp` (17 tools).
+`ywriter-mcp` (19 tools) y `trelby-mcp` (21 tools).
 
 ```bash
 python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp

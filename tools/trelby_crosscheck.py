@@ -199,8 +199,13 @@ class FakeCheckBoxDlg:
 misc.CheckBoxDlg = FakeCheckBoxDlg
 
 import trelby.myimport as myimport
+import trelby.translations as translations
+
+translations.trelby_translations_load()
+
 import trelby.screenplay as sp
 import trelby.config as config
+import trelby.characterreport as characterreport
 
 
 class FakeCfgGl:
@@ -263,8 +268,13 @@ import sys
 sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[2])
 
+import trelby.translations as translations
+
+translations.trelby_translations_load()
+
 import trelby.screenplay as sp
 import trelby.config as config
+import trelby.characterreport as characterreport
 
 
 class FakeCfgGl:
@@ -290,7 +300,22 @@ for path in sys.argv[3:]:
         "fountain": screenplay.generateFountain(),
     }
     texts[path] = screenplay.generateText(False)
+    report = characterreport.CharacterReport(screenplay)
     out[path] = {
+        "character_report": {
+            "characters": [
+                {
+                    "name": ci.name,
+                    "speeches": ci.speechCnt,
+                    "dialogue_lines": ci.lineCnt,
+                    "words": ci.wordCnt,
+                    "scenes": dict(ci.scenes),
+                }
+                for ci in report.cinfo
+            ],
+            "total_speeches": report.totalSpeechCnt,
+            "total_words": report.totalWordCnt,
+        },
         "elements": elements,
         "pages": len(screenplay.pages) - 1,
         "words": sum(len(line.text.split()) for line in screenplay.lines),
@@ -601,6 +626,40 @@ def main() -> int:
                     failures += 1
                     continue
                 diff_note = "; el diff unificado coincide con Trelby"
+            report = script.character_report()
+            expected_report = ref[key].get("character_report")
+            if expected_report:
+                ours_by_name = {item["name"]: item for item in report["characters"]}
+                theirs_by_name = {
+                    item["name"]: item for item in expected_report["characters"]
+                }
+                mismatch = []
+                for name, item in ours_by_name.items():
+                    other = theirs_by_name.get(name)
+                    if other is None:
+                        mismatch.append(f"{name} no aparece en el informe de Trelby")
+                        continue
+                    for field in ("speeches", "dialogue_lines", "words"):
+                        if item[field] != other[field]:
+                            mismatch.append(
+                                f"{name}.{field}: {item[field]} != {other[field]}"
+                            )
+                    scenes = {entry["name"]: entry["lines"] for entry in item["scenes"]}
+                    if scenes != other["scenes"]:
+                        mismatch.append(f"{name}.scenes: {scenes} != {other['scenes']}")
+                if ours_by_name.keys() != theirs_by_name.keys():
+                    mismatch.append("los conjuntos de personajes no coinciden")
+                if mismatch:
+                    print(
+                        f"ERR {path.name}: el reparto por personaje no coincide "
+                        f"con Trelby: {mismatch[0]}"
+                    )
+                    failures += 1
+                    continue
+                diff_note += (
+                    f"; el reparto por {len(ours_by_name)} personajes coincide "
+                    "con el Character report de Trelby"
+                )
             print(
                 f"OK  {path.name}: {len(mine)} elementos coinciden con Trelby"
                 + (" (solo difiere el AllCaps de escenas)" if any(

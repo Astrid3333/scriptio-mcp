@@ -522,9 +522,17 @@ def check_imports(tmp_dir: Path) -> int:
 
     own_fountain = REPO / "mcp/trelby-mcp/tests/fixtures/import.fountain"
     own_fdx = REPO / "mcp/trelby-mcp/tests/fixtures/import.fdx"
+    # Fountain con secciones y sinopsis: sin este archivo el crosscheck no
+    # comparaba esas lineas y la divergencia (descartarlas en vez de
+    # guardarlas como notas) paso inadvertida.
+    own_sections = REPO / "mcp/trelby-mcp/tests/fixtures/import_sections.fountain"
     if own_fountain.exists():
         copied = work / "import.fountain"
         copied.write_bytes(own_fountain.read_bytes())
+        targets.append((copied, "fountain"))
+    if own_sections.exists():
+        copied = work / "import_sections.fountain"
+        copied.write_bytes(own_sections.read_bytes())
         targets.append((copied, "fountain"))
     if own_fdx.exists():
         copied = work / "import.fdx"

@@ -19,6 +19,61 @@ class CommitError(RuntimeError):
     """La escritura se cancelo: no se cumplian las precondiciones."""
 
 
+def commit_new_bytes(
+    path: str | Path,
+    data: bytes,
+    action: str,
+    author: str = "",
+    app_names: tuple[str, ...] = (),
+    overwrite: bool = False,
+) -> dict:
+    """Crea un archivo nuevo (o reemplaza uno existente) de forma segura.
+
+    Es el ciclo de ``commit_bytes`` para el caso en que el archivo todavia
+    no existe: si ya esta, se rechaza salvo que se pida ``overwrite``, y en
+    ese caso se respalda antes de sustituirlo.
+    """
+    path = Path(path)
+    backup: Path | None = None
+    before = b""
+    if path.exists():
+        if not overwrite:
+            raise CommitError(
+                f"El archivo ya existe: {path}. Indica overwrite=True para "
+                "reemplazarlo (se guardara un respaldo antes)."
+            )
+        pre = safety.check_edit_preconditions(path, app_names)
+        if not pre.ok:
+            raise CommitError(
+                "Escritura cancelada. Motivos:\n- " + "\n- ".join(pre.problems)
+            )
+        before = path.read_bytes()
+        backup = safety.make_backup(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    safety.atomic_write_bytes(path, data)
+    entry = history.append_entry(
+        path,
+        action=action,
+        author=history.detect_author(explicit=author),
+        before=before,
+        after=data,
+        backup=str(backup) if backup else "",
+    )
+    return {
+        "ok": True,
+        "path": str(path),
+        "backup": str(backup) if backup else "",
+        "created": not before,
+        "history": {
+            "ts": entry["ts"],
+            "author": entry["author"],
+            "action": entry["action"],
+            "added_lines": entry["added_lines"],
+            "removed_lines": entry["removed_lines"],
+        },
+    }
+
+
 def commit_bytes(
     path: str | Path,
     data: bytes,

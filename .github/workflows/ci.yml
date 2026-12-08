@@ -75,14 +75,14 @@ jobs:
       - name: Instalar dependencias
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
-      - name: Handshake de ywriter-mcp (22 tools)
+      - name: Handshake de ywriter-mcp (24 tools)
         run: |
           python tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp > probe-ywriter.json
           python - <<'PY'
           import json
           data = json.load(open("probe-ywriter.json"))
           assert data["initialize"], data
-          assert data["tools_count"] == 22, data["tools_count"]
+          assert data["tools_count"] == 24, data["tools_count"]
           print("ywriter-mcp:", data["tools_count"], "tools")
           PY
 

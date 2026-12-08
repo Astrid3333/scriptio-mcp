@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -32,6 +34,14 @@ CACHE = Path(
 ).expanduser()
 PYWRITER_SRC = Path(os.environ.get("PYWRITER_SRC", str(CACHE / "pywriter")))
 PYWRITER_PYTHON = os.environ.get("PYWRITER_PYTHON", sys.executable)
+TRELPBY_SRC = Path(
+    os.environ.get("TRELPBY_SRC", str(CACHE / "trelby"))
+).expanduser()
+# Trelby necesita wxPython, que no esta en el interprete del sistema: se usa
+# el entorno virtual que prepara tools/trelby_crosscheck.py.
+TRELPBY_PYTHON = os.environ.get(
+    "TRELPBY_PYTHON", str(CACHE / "trelby-env/bin/python")
+)
 DEFAULT_TARGETS = [
     PYWRITER_SRC / "test/data/_scenes/normal.yw7",
     REPO / "mcp/ywriter-mcp/tests/fixtures/minimal.yw7",
@@ -422,6 +432,200 @@ def write_verification(path: Path, source) -> tuple[int, list[str]]:
     return len(problems), problems
 
 
+FOUNTAIN_FIXTURES = (
+    REPO / "mcp/trelby-mcp/tests/fixtures/import.fountain",
+    REPO / "mcp/trelby-mcp/tests/fixtures/import_sections.fountain",
+)
+
+
+def fountain_import_verification(tmp_dir: Path) -> tuple[list[Path], list[str]]:
+    """Convierte los guiones Fountain del repositorio en proyectos .yw7.
+
+    Los archivos generados se comparan con PyWriter como cualquier otro
+    proyecto y, ademas, se comprueba que el numero de escenas del proyecto
+    coincide con el numero de encabezados que detecta el importador de
+    Trelby (otra implementacion independiente del formato Fountain).
+    """
+    from yw7_fountain import fountain_to_project
+
+    problems: list[str] = []
+    generated: list[Path] = []
+    work = tmp_dir / "fountain"
+    work.mkdir(parents=True, exist_ok=True)
+    for source in FOUNTAIN_FIXTURES:
+        if not source.exists():
+            continue
+        target = work / (source.stem + ".yw7")
+        try:
+            result = fountain_to_project(source, target)
+        except Exception as exc:
+            problems.append(
+                f"{source.name}: la importacion a .yw7 fallo "
+                f"({type(exc).__name__}: {exc})"
+            )
+            continue
+        target.write_bytes(result["project"].to_bytes())
+        generated.append(target)
+        expected_scenes = trelby_scene_count(source)
+        if expected_scenes is None:
+            # Sin Trelby no se puede comparar: se avisa, pero la comprobacion
+            # principal (que PyWriter lea el .yw7) sigue siendo valida.
+            print(
+                f"AVISO {source.name}: no se pudo ejecutar la referencia de "
+                "Trelby; no se compara el numero de escenas"
+            )
+            continue
+        if expected_scenes != result["summary"]["scenes"]:
+            problems.append(
+                f"{source.name}: el proyecto tiene {result['summary']['scenes']} "
+                f"escenas y Trelby detecta {expected_scenes} encabezados de escena"
+            )
+        else:
+            print(
+                f"OK  {source.name}: {expected_scenes} escenas, el mismo numero "
+                "que detecta el importador de Trelby"
+            )
+    return generated, problems
+
+
+# Trelby importa wxPython, que no esta disponible: se le pasa un stub
+# minimo (el mismo que usa tools/trelby_crosscheck.py).
+WX_STUB = """
+class _Stub:
+    def __init__(self, *a, **k):
+        pass
+
+    def __getattr__(self, name):
+        return _Stub()
+
+    def __call__(self, *a, **k):
+        return _Stub()
+
+    def __iter__(self):
+        return iter(())
+
+    def __bool__(self):
+        return False
+
+    def __int__(self):
+        return 0
+
+
+for _n in (
+    "Frame", "Dialog", "Window", "Panel", "App", "Colour", "Font", "Bitmap",
+    "MemoryDC", "BoxSizer", "StaticText", "TextCtrl", "Button", "Menu",
+    "MenuBar", "MenuItem", "ListBox", "ListCtrl", "TextEntryDialog",
+    "MessageDialog", "ProgressDialog", "FileDialog", "DirDialog",
+    "SingleChoiceDialog", "MultiChoiceDialog", "DatePickerCtrl",
+    "CalendarCtrl", "Grid", "GridEvent", "Size", "Point", "Rect", "Timer",
+    "Event", "CommandEvent", "MouseEvent", "KeyEvent", "CloseEvent",
+    "PaintEvent", "AppConsole", "TheClipboard", "ClipboardData",
+    "TextDataObject", "DataObject", "Sound", "HtmlWindow", "StyledTextCtrl",
+    "SpinCtrl", "ComboBox", "CheckBox", "RadioButton", "Gauge", "StatusBar",
+    "ToolBar", "Notebook", "Choice", "SearchCtrl", "TopLevelWindow",
+    "TopLevelWindowGTK", "WindowNR", "AnyWindow", "ScrolledWindow",
+    "SplitterWindow", "SingleSelectionDialog", "FileSelector",
+):
+    globals()[_n] = _Stub
+
+_keys = {
+    "WXK_BACK": 300, "WXK_TAB": 301, "WXK_RETURN": 302, "WXK_ESCAPE": 303,
+    "WXK_DELETE": 304, "WXK_END": 305, "WXK_HOME": 306, "WXK_LEFT": 307,
+    "WXK_UP": 308, "WXK_RIGHT": 309, "WXK_DOWN": 310, "WXK_PAGEUP": 311,
+    "WXK_PAGEDOWN": 312, "WXK_SPACE": 313, "WXK_INSERT": 314,
+    "FONTENCODING_ISO8859_1": 0, "FONTSTYLE_NORMAL": 0, "FONTWEIGHT_NORMAL": 0,
+    "VERTICAL": 8, "HORIZONTAL": 4, "EXPAND": 0x2000, "ALL": 0xF,
+    "OK": 0x00000004, "SYS_SCREEN_Y": 0, "SYS_SCREEN_X": 1,
+    "TE_CENTRE": 0x03, "TE_RIGHT": 0x08, "TE_LEFT": 0x10,
+    "TE_MULTILINE": 0x200, "TE_RICH2": 0x4000, "TE_READONLY": 0x0010,
+    "TE_PROCESS_ENTER": 0x0400, "DefaultPosition": -1, "DefaultSize": -1,
+    "RESIZE_BORDER": 0x40, "CAPTION": 0x20000000 | 0xC0000000,
+    "CLOSE_BOX": 0x1000, "SYSTEM_MENU": 0x800, "MAXIMIZE_BOX": 0x0200,
+    "MINIMIZE_BOX": 0x0400, "STAY_ON_TOP": 0x8000, "ICON": 0x00040000,
+    "FRAME_FLOAT_ON_PARENT": 0x00000002, "BOTH": 0x0500, "LEFT": 0x0020,
+    "RIGHT": 0x0040, "TOP": 0x0100, "BOTTOM": 0x0200, "ID_ANY": -1,
+    "ID_OK": 5100, "ID_CANCEL": 5101, "ITEM_NORMAL": 0,
+    "LIST_STATE_SELECTED": 1, "LIST_STATE_FOCUSED": 2, "FULLSCREEN": 0x01,
+    "WINDOW_STYLE": 0, "RAISED_BORDER": 0x40000000,
+    "SUNKEN_BORDER": 0x08000000, "TAB_TRAVERSAL": 0x00080000,
+    "SIMPLE_BORDER": 0x00000004, "DONT_RESIZE": 0x0001,
+    "TRANSPARENT_WINDOW": 0x0020, "NO_FULL_RECAPTURE": 0x0100,
+    "VSCROLL": 0x80000000, "HSCROLL": 0x40000000, "ID_OK": 5100,
+}
+for _i in range(1, 25):
+    _keys["WXK_F%d" % _i] = 400 + _i
+globals().update(_keys)
+"""
+
+
+def trelby_ready() -> bool:
+    """Codigo de Trelby y su interprete listos (se descargan si hace falta)."""
+    if TRELPBY_SRC.is_dir() and Path(TRELPBY_PYTHON).exists():
+        return True
+    sys.path.insert(0, str(REPO / "tools"))
+    try:
+        import trelby_crosscheck
+    except ImportError:
+        return False
+    return bool(trelby_crosscheck.bootstrap())
+
+
+def trelby_scene_count(source: Path) -> int | None:
+    """Encabezados de escena que detecta el importador de Trelby, si esta.
+
+    Es una segunda opinion independiente: Trelby es otra implementacion
+    del formato Fountain, escrita por los autores de la aplicacion.
+    """
+    import subprocess
+
+    if not trelby_ready():
+        return None
+    script = (
+        "import sys\n"
+        "from unittest import mock\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "wxMock = mock.Mock()\n"
+        "wxMock.ID_OK = 1\n"
+        "wxMock.Dialog.ShowModal.return_value = wxMock.ID_OK\n"
+        "sys.modules['wx'] = wxMock\n"
+        "import trelby.translations as translations\n"
+        "translations.trelby_translations_load()\n"
+        "import trelby.misc as misc\n"
+        "misc.init(doWX=False)\n"
+        "class _Dlg:\n"
+        "    def __init__(self, *a, **k): pass\n"
+        "    def ShowModal(self): return 1\n"
+        "    def Destroy(self): pass\n"
+        "misc.CheckBoxDlg = _Dlg\n"
+        "import trelby.myimport as myimport\n"
+        "import trelby.screenplay as sp\n"
+        "import trelby.titles as titles_mod\n"
+        "title_pages = titles_mod.Titles()\n"
+        "title_pages.addDefaults()\n"
+        "lines, pages = myimport.importFountain(sys.argv[2], mock.Mock(), title_pages.pages)\n"
+        "count = sum(1 for line in lines if line.lt == sp.SCENE)\n"
+        "print(count)\n"
+    )
+    proc = subprocess.run(
+        [
+            TRELPBY_PYTHON,
+            "-c",
+            script,
+            str(TRELPBY_SRC),
+            str(source),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        print("AVISO: el importador de Trelby fallo:", proc.stderr[-500:])
+        return None
+    try:
+        return int(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+
+
 def main() -> int:
     from yw7 import Yw7Project
 
@@ -437,6 +641,73 @@ def main() -> int:
         return 0 if not strict else 2
 
     failures = 0
+    # Los proyectos generados a partir de Fountain se comparan con PyWriter
+    # como cualquier otro: asi se comprueba que un .yw7 creado desde cero es
+    # un proyecto que la aplicacion puede abrir.
+    tmp_dir = Path(tempfile.mkdtemp(prefix="scriptio-fountain-"))
+    try:
+        generated, problems = fountain_import_verification(tmp_dir)
+        for problem in problems:
+            failures += 1
+            print(f"ERR {problem}")
+        for path in generated:
+            ref_path = pywriter_reference([path])
+            expected = (ref_path or {}).get(str(path))
+            if not expected or "error" in expected:
+                failures += 1
+                print(
+                    f"ERR {path.name}: PyWriter no pudo leer el proyecto "
+                    f"generado desde Fountain: {expected}"
+                )
+                continue
+            project = Yw7Project.load(path)
+            mine = {
+                "title": project.project_info().get("Title", ""),
+                "author": project.project_info().get("AuthorName", ""),
+                "scenes": {
+                    s.id: {
+                        "title": s.title,
+                        "desc": s.desc,
+                        "notes": s.notes,
+                        "content": s.content,
+                        "characters": sorted(s.character_ids),
+                        "locations": sorted(s.location_ids),
+                        "goal": s.goal,
+                        "conflict": s.conflict,
+                        "outcome": s.outcome,
+                        "tags": sorted(s.tags),
+                    }
+                    for s in project.scenes()
+                },
+                "chapters": {
+                    c.id: {"title": c.title, "scenes": sorted(c.scene_ids)}
+                    for c in project.chapters()
+                },
+                "characters": {
+                    c.id: {"title": c.title, "full_name": c.full_name}
+                    for c in project.characters()
+                },
+                "locations": {
+                    loc.id: {"title": loc.title, "desc": loc.desc}
+                    for loc in project.locations()
+                },
+            }
+            if _normalize(mine) == _normalize(expected):
+                print(
+                    f"OK  {path.name}: proyecto generado desde Fountain; "
+                    f"PyWriter lee {len(mine['scenes'])} escenas, "
+                    f"{len(mine['chapters'])} capitulos y "
+                    f"{len(mine['characters'])} personajes"
+                )
+            else:
+                failures += 1
+                print(
+                    f"ERR {path.name}: PyWriter no lee igual el proyecto "
+                    "generado desde Fountain"
+                )
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
     ref = pywriter_reference(targets)
     if ref is None:
         if strict:

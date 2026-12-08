@@ -152,6 +152,29 @@ CHAPTER_TAG_ORDER = (
 SCENE_TYPE_CODES = {"normal": "", "notes": "1", "todo": "2", "unused": "0"}
 SCENE_TYPE_NAMES = {code: name for name, code in SCENE_TYPE_CODES.items() if code}
 
+# Secciones de un proyecto yWriter 7 en el orden en que las guarda la
+# aplicacion. yWriter no exige un orden concreto (el corpus tiene 57
+# secuencias distintas) y PyWriter lee cada seccion por nombre, pero al
+# crear un proyecto desde cero se sigue el de la aplicacion.
+NEW_PROJECT_SECTIONS = (
+    "PROJECT",
+    "LOCATIONS",
+    "ITEMS",
+    "CHARACTERS",
+    "PROJECTNOTES",
+    "PROJECTVARS",
+    "PROJECTEXPS",
+    "SCENES",
+    "CHAPTERS",
+)
+
+# Nombres por defecto de las cuatro valoraciones del proyecto (Field1..Field4).
+DEFAULT_FIELD_TITLES = ("Relevance", "Tension", "Humour", "Quality")
+
+# Etiquetas que un proyecto nuevo lleva siempre en cada escena, aunque
+# todavia no haya ninguna: son las que escribe yWriter.
+NEW_PROJECT_SCENE_TAGS = ("BelongsToChID", "Field1")
+
 # Contadores de palabras y letras: el mismo algoritmo de PyWriter (que es el
 # que usa yWriter), para que un archivo creado aqui no aparezca con
 # contadores que la aplicacion corrigeria al guardar.
@@ -206,6 +229,54 @@ def _line_indent(text: str | None) -> str:
     if "\n" in text:
         return text.rsplit("\n", 1)[1]
     return ""
+
+
+def _cdata_text(text: str) -> str:
+    """Cierra el CDATA sin romperlo si el texto contiene "]]>"."""
+    return str(text).replace("]]>", "]]]]><![CDATA[>")
+
+
+def build_new_project(title: str = "", author: str = "", desc: str = "") -> bytes:
+    """Construye un proyecto yWriter 7 vacio, como lo guarda la aplicacion.
+
+    El archivo lleva la cabecera, la seccion <PROJECT> con el titulo, el
+    autor y los nombres de las cuatro valoraciones, y el resto de secciones
+    vacias. Es la base sobre la que se anaden capitulos y escenas.
+    """
+    root = etree.Element("YWRITER7")
+    root.text = "\n\t"
+    sections = {}
+    for name in NEW_PROJECT_SECTIONS:
+        sections[name] = etree.SubElement(root, name)
+    children = list(root)
+    for index, child in enumerate(children):
+        child.tail = "\n\t" if index < len(children) - 1 else "\n"
+
+    project = sections["PROJECT"]
+    project.text = "\n\t\t"
+    values = [
+        ("Ver", "7", False),
+        ("Title", title, True),
+        ("AuthorName", author, True),
+        ("Desc", desc, True),
+    ]
+    for number, field_title in enumerate(DEFAULT_FIELD_TITLES, start=1):
+        values.append((f"FieldTitle{number}", field_title, True))
+    for index, (tag, value, cdata) in enumerate(values):
+        child = etree.SubElement(project, tag)
+        if cdata:
+            child.text = etree.CDATA(_cdata_text(value))
+        else:
+            child.text = value
+        child.tail = "\n\t\t" if index < len(values) - 1 else "\n\t"
+
+    for name in NEW_PROJECT_SECTIONS:
+        if name != "PROJECT":
+            sections[name].text = "\n\t"
+
+    body = etree.tostring(root, encoding="unicode")
+    header = '<?xml version="1.0" encoding="utf-8"?>\n'
+    return (header + body).encode("utf-8")
 
 
 @dataclass
@@ -378,6 +449,9 @@ class Yw7Project:
             )
         self._unit_cache: str | None = None
         self._sep_cache: dict[str, str] = {}
+        # Etiquetas que este proyecto lleva siempre, aunque todavia no haya
+        # ninguna escena que las use (proyectos creados desde cero).
+        self._forced_tags: set[str] = set()
 
     # ------------------------------------------------------------------ carga
 
@@ -396,6 +470,36 @@ class Yw7Project:
         except etree.XMLSyntaxError as exc:
             raise Yw7Error(f"XML invalido en {p}: {exc}") from exc
         return cls(p, tree, raw)
+
+    @classmethod
+    def create_empty(
+        cls,
+        path: str | Path,
+        title: str = "",
+        author: str = "",
+        desc: str = "",
+    ) -> "Yw7Project":
+        """Prepara en memoria un proyecto yWriter 7 vacio (no lo escribe).
+
+        El proyecto tiene todas las secciones que yWriter espera y las
+        etiquetas que la aplicacion pone en cada escena, para que al
+        anadir capitulos y escenas el archivo sea indistinguible de uno
+        creado a mano.
+        """
+        data = build_new_project(title, author, desc)
+        parser = etree.XMLParser(
+            remove_blank_text=False,
+            resolve_entities=False,
+            strip_cdata=False,
+            huge_tree=True,
+        )
+        try:
+            root = etree.fromstring(data, parser)
+        except etree.XMLSyntaxError as exc:  # pragma: no cover - defensivo
+            raise Yw7Error(f"El proyecto generado no es XML valido: {exc}") from exc
+        project = cls(Path(path), etree.ElementTree(root), data)
+        project._forced_tags.update(NEW_PROJECT_SCENE_TAGS)
+        return project
 
     # ------------------------------------------------------------- utilidades
 
@@ -1438,6 +1542,8 @@ class Yw7Project:
 
     def _uses_tag(self, tag: str) -> bool:
         """True si alguna escena del proyecto usa esa etiqueta."""
+        if tag in self._forced_tags:
+            return True
         section = self._section("SCENES")
         if section is None:
             return False
@@ -1740,6 +1846,68 @@ class Yw7Project:
             "chapter_count": len(created_chapters),
             "scene_count": len(created_scenes),
         }
+
+    def create_character(
+        self,
+        title: str,
+        full_name: str = "",
+        aka: str = "",
+        bio: str = "",
+    ) -> dict:
+        """Crea un personaje en la seccion <CHARACTERS>.
+
+        La ficha lleva las etiquetas que yWriter escribe (ID, Title,
+        SortOrder, AKA, Bio y FullName) con la sangria del documento.
+        """
+        section = self._section("CHARACTERS")
+        if section is None:
+            raise Yw7Error("El proyecto no tiene seccion CHARACTERS.")
+        new_id = self._next_id("CHARACTERS", "CHARACTER")
+        el = self._insert(section, "CHARACTER")
+        self._set_text(el, "ID", new_id)
+        self._set_text(el, "Title", title, cdata=True)
+        sort_order = len(section.findall("CHARACTER"))
+        self._set_text(el, "SortOrder", str(sort_order))
+        self._set_text(el, "AKA", aka, cdata=True)
+        self._set_text(el, "Bio", bio, cdata=True)
+        self._set_text(el, "FullName", full_name, cdata=True)
+        return {"character_id": new_id, "title": title}
+
+    def create_location(self, title: str, desc: str = "") -> dict:
+        """Crea una localizacion en la seccion <LOCATIONS>."""
+        section = self._section("LOCATIONS")
+        if section is None:
+            raise Yw7Error("El proyecto no tiene seccion LOCATIONS.")
+        new_id = self._next_id("LOCATIONS", "LOCATION")
+        el = self._insert(section, "LOCATION")
+        self._set_text(el, "ID", new_id)
+        self._set_text(el, "Title", title, cdata=True)
+        self._set_text(el, "Desc", desc, cdata=True)
+        sort_order = len(section.findall("LOCATION"))
+        self._set_text(el, "SortOrder", str(sort_order))
+        return {"location_id": new_id, "title": title}
+
+    def set_scene_locations(self, scene_id: str, location_ids: list[str]) -> dict:
+        """Sustituye la lista de localizaciones de una escena."""
+        el = self._scene_element(scene_id)
+        box = el.find("Locations")
+        if box is None:
+            index = self._canonical_index(el, SCENE_TAG_ORDER, "Locations")
+            box = self._insert(el, "Locations", index=index)
+        ids: list[str] = []
+        for lid in location_ids:
+            lid = str(lid).strip()
+            if lid and lid not in ids:
+                ids.append(lid)
+        for child in list(box):
+            self._remove(box, child)
+        if not ids:
+            box.text = "\n" + self._level(box)
+            return {"scene_id": str(scene_id), "location_ids": ids}
+        for lid in ids:
+            node = self._insert(box, "LocID")
+            node.text = lid
+        return {"scene_id": str(scene_id), "location_ids": ids}
 
     def set_scene_characters(self, scene_id: str, character_ids: list[str]) -> dict:
         """Sustituye la lista de personajes de una escena.

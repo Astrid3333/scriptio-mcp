@@ -10,7 +10,12 @@ Herramientas de escritura (crean respaldo fechado antes de tocar el archivo y
 se niegan a escribir si el proyecto esta abierto o acaba de ser modificado):
     yw_update_scene, yw_append_scene, yw_create_scene, yw_update_chapter,
     yw_set_scene_status, yw_set_scene_characters, yw_set_scene_metadata,
-    yw_delete_scene, yw_list_templates, yw_apply_template
+    yw_delete_scene, yw_list_templates, yw_apply_template,
+    yw_import_fountain
+
+Interoperabilidad con otros formatos:
+    yw_import_fountain (escribe un .yw7 nuevo a partir de un Fountain),
+    yw_export_fountain (devuelve el proyecto como guion Fountain)
 """
 from __future__ import annotations
 
@@ -24,6 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scriptio import commit, history, safety  # noqa: E402
 from scriptio import templates as templates_lib  # noqa: E402
 from yw7 import Yw7Error, Yw7Project  # noqa: E402
+from yw7_fountain import (  # noqa: E402
+    FountainImportError,
+    fountain_to_project,
+    project_to_fountain,
+)
 
 mcp = FastMCP(
     "ywriter-mcp",
@@ -411,6 +421,77 @@ def yw_apply_template(
     project = _load(path)
     result = project.apply_template(template)
     return _commit(path, project, result, "yw_apply_template", author)
+
+
+# ------------------------------------------------------- interoperabilidad
+
+
+@mcp.tool()
+def yw_import_fountain(
+    source: str,
+    output_path: str,
+    project_title: str = "",
+    project_author: str = "",
+    project_desc: str = "",
+    overwrite: bool = False,
+    author: str = "",
+) -> dict:
+    """Convierte un guion Fountain (``.fountain``) en un proyecto yWriter 7.
+
+    Crea el archivo `output_path` con los capitulos (actos y secciones), las
+    escenas (encabezados), los personajes (indicaciones de personaje) y las
+    localizaciones que se deducen del encabezado, y escribe el texto de cada
+    escena.
+
+    El titulo y el autor del proyecto salen de la portada del Fountain; se
+    pueden sustituir con `project_title`, `project_author` y `project_desc`.
+
+    Si el archivo ya existe se rechaza, salvo que se pida `overwrite`: en ese
+    caso se guarda un respaldo antes de sustituirlo.
+    """
+    try:
+        result = fountain_to_project(
+            source,
+            output_path,
+            title=project_title,
+            author=project_author,
+            desc=project_desc,
+        )
+    except FountainImportError as exc:
+        raise Yw7Error(str(exc)) from exc
+    project = result["project"]
+    try:
+        out = commit.commit_new_bytes(
+            project.path,
+            project.to_bytes(),
+            "yw_import_fountain",
+            author,
+            APP_NAMES,
+            overwrite=overwrite,
+        )
+    except commit.CommitError as exc:
+        raise Yw7Error(str(exc)) from exc
+    out.update(result["summary"])
+    return out
+
+
+@mcp.tool()
+def yw_export_fountain(path: str) -> dict:
+    """Devuelve el proyecto yWriter como guion Fountain.
+
+    El titulo y el autor salen de la portada del proyecto; cada capitulo se
+    separa con un salto de acto y conserva su nombre como seccion; cada
+    escena se convierte en un encabezado con su texto debajo.
+
+    Ojo: el formato .yw7 guarda el texto de la escena como texto plano, sin
+    marcar quien habla, asi que la exportacion es fiel al contenido pero no
+    reconstruye la estructura del dialogo.
+    """
+    project = _load(path)
+    return {
+        "path": str(project.path),
+        "fountain": project_to_fountain(project),
+    }
 
 
 if __name__ == "__main__":

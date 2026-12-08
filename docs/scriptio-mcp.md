@@ -26,13 +26,21 @@ hace falta venv. `run_server.sh` fija `PYTHONPATH` a `$PWD:$PWD/..` y admite
 
 ## Tools
 
-`ywriter-mcp` (22): lectura `yw_project_info`, `yw_list_scenes`,
+`ywriter-mcp` (24): lectura `yw_project_info`, `yw_list_scenes`,
 `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`,
 `yw_list_locations`, `yw_search`, `yw_get_scene_metadata`, `yw_stats`,
-`yw_character_scenes`, `yw_screen_time`, `yw_history`, `yw_list_templates`;
+`yw_character_scenes`, `yw_screen_time`, `yw_history`, `yw_list_templates`,
+`yw_export_fountain`;
 escritura `yw_update_scene`, `yw_append_scene`, `yw_create_scene`,
 `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`,
-`yw_delete_scene`, `yw_set_scene_metadata`, `yw_apply_template`.
+`yw_delete_scene`, `yw_set_scene_metadata`, `yw_apply_template`,
+`yw_import_fountain`.
+
+`yw_import_fountain` convierte un Fountain en un proyecto `.yw7` nuevo
+(actos, secciones, sinopsis, localizaciones, personajes y notas) y
+`yw_export_fountain` devuelve el guion en Fountain; el `.yw7` guarda el texto
+de la escena en plano, asi que la exportacion conserva el contenido, los
+encabezados y los capitulos, pero no reconstruye quien habla en cada linea.
 
 `yw_get_scene_metadata` expone los campos que yWriter 7 guarda de verdad
 (objetivo, conflicto, desenlace, etiquetas, hora, linea temporal, reaccion,
@@ -246,7 +254,7 @@ modificado hace nada y el rechazo de peticiones de otro origen.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (22 tools) y `trelby-mcp` (24 tools), ambas respondiendo
+`ywriter-mcp` (24 tools) y `trelby-mcp` (24 tools), ambas respondiendo
 `serverInfo` con el nombre esperado.
 
 ## Errores reales encontrados y corregidos

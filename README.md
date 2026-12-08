@@ -69,12 +69,12 @@ rechazan.
 
 ## Herramientas
 
-### `ywriter-mcp` (22)
+### `ywriter-mcp` (24)
 
 | Lectura | Escritura |
 |---|---|
 | `yw_project_info`, `yw_list_scenes`, `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`, `yw_list_locations`, `yw_search` | `yw_update_scene`, `yw_append_scene`, `yw_create_scene`, `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene` |
-| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time`, `yw_history`, `yw_list_templates` | `yw_set_scene_metadata`, `yw_apply_template` |
+| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time`, `yw_history`, `yw_list_templates`, `yw_export_fountain` | `yw_set_scene_metadata`, `yw_apply_template`, `yw_import_fountain` |
 
 `yw_get_scene_metadata` devuelve los campos de escena que yWriter 7 guarda de
 verdad (objetivo, conflicto, desenlace, etiquetas, hora, línea temporal,
@@ -99,6 +99,15 @@ incluye la marca de tiempo, el autor, la operación, el hash y el tamaño del
 archivo antes y después, las líneas añadidas y quitadas y la ruta del respaldo
 que permite deshacer el cambio. El autor es el que indica el cliente en el
 parámetro `author` de la escritura, o el nombre del cliente MCP.
+
+`yw_import_fountain` convierte un guion Fountain (`.fountain`) en un proyecto
+`.yw7` nuevo: `===` abre un acto (capítulo), `#` marca una sección, `=`
+la sinopsis de la escena siguiente, `INT./EXT./I/E.` dan la localización,
+los nombres en mayúsculas dan los personajes y `[[notas]]` van a las notas de
+la escena. `yw_export_fountain` devuelve el guion en Fountain; el formato
+`.yw7` guarda el texto de la escena en plano, así que la exportación conserva
+el contenido, los encabezados y la estructura de capítulos, pero no
+reconstruye quién habla en cada línea.
 
 `yw_search` admite filtros que se pueden usar sin texto: `character` (escenas
 con ese personaje), `location` (escenas en esa localización) y `mood`
@@ -269,7 +278,7 @@ rechazo de peticiones de otro origen.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (22 tools) y `trelby-mcp` (24 tools).
+`ywriter-mcp` (24 tools) y `trelby-mcp` (24 tools).
 
 ```bash
 python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp

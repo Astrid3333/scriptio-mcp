@@ -28,6 +28,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "mcp" / "trelby-mcp"))
+sys.path.insert(0, str(REPO / "mcp"))
 
 CACHE = Path(
     os.environ.get("SCRIPTIO_CACHE", "~/.cache/scriptio-crosscheck")
@@ -404,6 +405,89 @@ def trelby_import_reference(
     return json.loads(proc.stdout)
 
 
+def write_verification(path: Path, source, stub_dir: Path) -> tuple[int, list[str]]:
+    """Escribe con nuestro editor y comprueba que Trelby lee lo escrito.
+
+    Aplica la plantilla de estructura a una copia del guion y pide al
+    parser real de Trelby que lo lea: si el salto de acto o las notas se
+    escribieran con un tipo que Trelby no entiende, aqui se detecta.
+    """
+    import shutil
+    from pathlib import Path as _Path
+
+    from scriptio import templates as templates_lib
+    from trelby_format import TrelbyScript
+
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = _Path(tmp) / path.name
+        shutil.copyfile(path, copy)
+        try:
+            script = TrelbyScript.load(copy)
+            tpl = templates_lib.get_template("tres_actos")
+            expected_headings = []
+            for chapter in tpl.chapters:
+                script.append_element(
+                    len(script.elements) - 1, chapter.title, "act_break", True
+                )
+                for scene in chapter.scenes:
+                    note_lines = []
+                    if scene.goal:
+                        note_lines.append(f"Objetivo: {scene.goal}")
+                    if scene.conflict:
+                        note_lines.append(f"Conflicto: {scene.conflict}")
+                    if scene.outcome:
+                        note_lines.append(f"Desenlace: {scene.outcome}")
+                    script.insert_scene(
+                        None, scene.title, "\n".join(note_lines), "note"
+                    )
+                    expected_headings.append(scene.title)
+            copy.write_bytes(script.to_bytes())
+        except Exception as exc:
+            return 1, [
+                f"{path.name}: la escritura fallo ({type(exc).__name__}: {exc})"
+            ]
+
+        ref = source([copy], stub_dir)
+        if not ref or str(copy) not in ref:
+            return 1, [f"{path.name}: Trelby no pudo releer el archivo editado"]
+        expected = [
+            (TYPE_BY_CODE[int(t)], txt) for t, txt in ref[str(copy)]["elements"]
+        ]
+        mine = [(e.type, e.rendered) for e in TrelbyScript.load(copy).elements]
+        if len(expected) != len(mine):
+            return 1, [
+                f"{path.name}: Trelby leyo {len(expected)} elementos y el parser "
+                f"propio {len(mine)}"
+            ]
+        for index, (theirs, ours) in enumerate(zip(expected, mine)):
+            if theirs[0] != ours[0]:
+                problems.append(
+                    f"{path.name}: el elemento {index} es de tipo {ours[0]!r} y "
+                    f"Trelby lo lee como {theirs[0]!r}"
+                )
+                break
+            # Trelby pasa a mayusculas los encabezados de escena y los saltos
+            # de acto; es el mismo ajuste que admite la comparacion de lectura.
+            if theirs[1].strip().upper() != ours[1].strip().upper():
+                problems.append(
+                    f"{path.name}: el elemento {index} se leyo como {ours[1]!r} y "
+                    f"Trelby como {theirs[1]!r}"
+                )
+                break
+        scenes = [
+            text for kind, text in expected if kind == "scene" and text.strip()
+        ]
+        for heading in expected_headings:
+            if heading.upper() not in [text.upper() for text in scenes]:
+                problems.append(
+                    f"{path.name}: la escena de la plantilla {heading!r} no esta "
+                    "en el guion que lee Trelby"
+                )
+                break
+    return len(problems), problems
+
+
 def check_imports(tmp_dir: Path) -> int:
     """Compara nuestros importadores con los de Trelby.
 
@@ -669,6 +753,17 @@ def main() -> int:
                 + "; exportaciones txt, html, fdx y fountain identicas"
                 + diff_note
             )
+        for path in targets:
+            count, problems = write_verification(path, trelby_reference, Path(tmp))
+            if count:
+                for problem in problems:
+                    print(f"ERR {problem}")
+                failures += count
+            else:
+                print(
+                    f"OK  {path.name}: la plantilla escrita (saltos de acto, "
+                    "escenas y notas) se relee bien con Trelby"
+                )
         failures += check_imports(Path(tmp))
     return 1 if failures else 0
 

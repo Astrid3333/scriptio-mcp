@@ -10,7 +10,7 @@ Herramientas de solo lectura:
 
 Herramientas de escritura (respaldan el archivo antes de tocarlo):
   tr_set_scene_heading, tr_update_element, tr_append_element,
-  tr_insert_scene, tr_delete_element
+  tr_insert_scene, tr_delete_element, tr_list_templates, tr_apply_template
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from mcp.server.fastmcp import FastMCP
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scriptio import history  # noqa: E402
+from scriptio import templates as templates_lib  # noqa: E402
 from scriptio.safety import (  # noqa: E402
     ScriptSafetyError,
     atomic_write_bytes,
@@ -302,6 +303,69 @@ def tr_delete_element(path: str, element_index: int, author: str = "") -> dict:
     script = _load(path)
     result = script.delete_element(element_index)
     result.update(_commit(script, "tr_delete_element", author))
+    return result
+
+
+@mcp.tool()
+def tr_list_templates() -> list[dict]:
+    """Lista las plantillas de estructura narrativa disponibles.
+
+    Cada plantilla indica sus capitulos y sus escenas, con el objetivo, el
+    conflicto y el desenlace de cada una.
+    """
+    return templates_lib.describe_templates()
+
+
+@mcp.tool()
+def tr_apply_template(
+    path: str,
+    template: str = "tres_actos",
+    author: str = "",
+) -> dict:
+    """Aplica una plantilla de estructura al guion.
+
+    Inserta un salto de acto por cada capitulo de la plantilla y una escena
+    por cada beat. El encabezado de cada escena lleva el nombre del beat
+    (sustituyelo por el encabezado real: INT. LUGAR - DIA) y en una nota
+    debajo quedan el objetivo, el conflicto y el desenlace; las notas no se
+    imprimen.
+
+    Plantillas: tres_actos, beat_sheet, historia_corta (ver tr_list_templates).
+
+    La plantilla se anade al final del guion: no borra ni modifica lo que ya
+    hay.
+    """
+    try:
+        tpl = templates_lib.get_template(template)
+    except ValueError as exc:
+        raise TrelbyError(str(exc)) from exc
+    script = _load(path)
+    acts: list[int] = []
+    scenes: list[dict] = []
+    for chapter in tpl.chapters:
+        act = script.append_element(
+            len(script.elements) - 1, chapter.title, "act_break", True
+        )
+        acts.append(act["index"])
+        for scene in chapter.scenes:
+            note_lines = []
+            if scene.goal:
+                note_lines.append(f"Objetivo: {scene.goal}")
+            if scene.conflict:
+                note_lines.append(f"Conflicto: {scene.conflict}")
+            if scene.outcome:
+                note_lines.append(f"Desenlace: {scene.outcome}")
+            result = script.insert_scene(
+                None, scene.title, "\n".join(note_lines), "note"
+            )
+            scenes.append(result)
+    result = {
+        "template": tpl.name,
+        "act_breaks": acts,
+        "scenes": scenes,
+        "scene_count": len(scenes),
+    }
+    result.update(_commit(script, "tr_apply_template", author))
     return result
 
 

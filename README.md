@@ -45,18 +45,27 @@ intérprete.
 
 ## Herramientas
 
-### `ywriter-mcp` (20)
+### `ywriter-mcp` (22)
 
 | Lectura | Escritura |
 |---|---|
 | `yw_project_info`, `yw_list_scenes`, `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`, `yw_list_locations`, `yw_search` | `yw_update_scene`, `yw_append_scene`, `yw_create_scene`, `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`, `yw_delete_scene` |
-| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time`, `yw_history` | `yw_set_scene_metadata` |
+| `yw_get_scene_metadata`, `yw_stats`, `yw_character_scenes`, `yw_screen_time`, `yw_history`, `yw_list_templates` | `yw_set_scene_metadata`, `yw_apply_template` |
 
 `yw_get_scene_metadata` devuelve los campos de escena que yWriter 7 guarda de
 verdad (objetivo, conflicto, desenlace, etiquetas, hora, línea temporal,
 reacción, subtrama, campos libres) y `yw_stats` cuenta escenas, capítulos,
 personajes, palabras y páginas estimadas. La escena **no** guarda POV: se
 devuelve derivado del primer personaje y marcado como tal.
+
+`yw_apply_template` y `tr_apply_template` crean el esqueleto de una historia
+desde una plantilla de estructura (`tres_actos`, `beat_sheet`,
+`historia_corta`; ver `yw_list_templates` / `tr_list_templates`). En yWriter se
+crea un capítulo por acto y una escena por beat, con el objetivo, el conflicto
+y el desenlace en los campos que la aplicación ya guarda; en Trelby, un salto
+de acto por capítulo y una escena por beat, con esos datos en una nota (las
+notas no se imprimen). La plantilla se añade al final: no borra lo que ya
+había.
 
 `yw_history` y `tr_history` devuelven el historial de cambios del guion: quién
 editó, cuándo y qué se cambió. Ni yWriter ni Trelby guardan historial, así que
@@ -75,12 +84,12 @@ personaje y `yw_screen_time` estima su tiempo en pantalla; como yWriter no
 marca quién habla, las palabras de la escena se atribuyen al personaje que
 aparece en ella, y el resultado va etiquetado como estimación.
 
-### `trelby-mcp` (22)
+### `trelby-mcp` (24)
 
 | Lectura | Escritura |
 |---|---|
 | `tr_info`, `tr_read_screenplay`, `tr_list_scenes`, `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`, `tr_get_config` | `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`, `tr_insert_scene`, `tr_delete_element` |
-| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`, `tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods`, `tr_history` | |
+| `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`, `tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods`, `tr_history`, `tr_list_templates` | `tr_apply_template` |
 
 `tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
 sin tocar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
@@ -149,6 +158,22 @@ siempre: es la red de seguridad real.
   byte del original y los modificados usan el final de línea estructural.
 - El estilo de las etiquetas vacías (`<X/>`, `<X />`, `<X></X>`) se detecta por
   etiqueta y se restaura al serializar.
+- `<Status>` guarda un **número**, no un texto: 1 Outline, 2 Draft, 3 1st Edit,
+  4 2nd Edit, 5 Done. Escribir el nombre deja un archivo que yWriter y
+  PyWriter no pueden leer; el MCP acepta el nombre o el número y siempre
+  escribe el número.
+- El **capítulo** de una escena lo deciden las listas `<ScID>` de cada
+  capítulo (son las que yWriter y PyWriter usan para montar el manuscrito),
+  no la sección `<SCENES>`, que es solo el almacén. `yw_list_scenes` devuelve
+  las escenas en ese orden (`order="manuscript"`, por defecto) o en el del
+  archivo (`order="file"`).
+- `Field1`..`Field4` son las **valoraciones** de la escena (1 a 5); el nombre
+  de cada una lo fija el proyecto en `FieldTitle1`..`FieldTitle4`. La API las
+  llama `campos_libres` por compatibilidad, pero se validan como
+  valoraciones.
+- Las variables de escena (`Field_SceneType`, `Field_SceneArcs`) viven
+  dentro de `<Fields>`, no como hijas directas de `<SCENE>`: PyWriter solo
+  las lee ahí y las aplicaciones las ignoran en otro sitio.
 - `ITEMS`, `PROJECTVARS` y `PROJECTEXPS` son secciones que yWriter escribe
   siempre y **PyWriter las recorre sin comprobar que existan**: si faltan,
   PyWriter falla con `TypeError: 'NoneType' object is not iterable`. No se
@@ -173,7 +198,7 @@ siempre: es la red de seguridad real.
 
 ## Verificación
 
-### Tests (45, sin depender de red)
+### Tests (174, sin depender de red)
 
 Cada suite lleva su propio fixture en `tests/fixtures/`:
 
@@ -194,10 +219,16 @@ PyWriter y de Trelby 2.4.16.2, más un venv con `lxml` y `reportlab`):
 - `ywriter_crosscheck.py` usa `pywriter.yw.yw7_file.Yw7File` y compara título,
   autor, escenas, capítulos, personajes y localizaciones. Resultado: **59
   escenas, 36 capítulos y 12 personajes coinciden** en el corpus de PyWriter.
+  Además **verifica la escritura**: edita una copia (estado, metadatos,
+  valoración, variables de escena, capítulo y escena nuevos, orden de las
+  escenas y plantilla) y pide a PyWriter que la relea; si una escritura
+  dejara el archivo ilegible para yWriter, el job falla.
 - `trelby_crosscheck.py` ejecuta `trelby.screenplay` con un stub de `wx` (la
   app es gráfica) y compara elemento a elemento. Resultado: **316 elementos
   coinciden**; la única diferencia admisible es el AllCaps de visualización que
-  Trelby aplica a los encabezados de escena.
+  Trelby aplica a los encabezados de escena. También verifica la escritura:
+  aplica la plantilla a una copia y comprueba que Trelby relee los saltos de
+  acto, las escenas y las notas.
 
 Con `--strict`, si la referencia no está disponible el script **falla** en vez
 de omitirse en silencio.
@@ -205,7 +236,7 @@ de omitirse en silencio.
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (20 tools) y `trelby-mcp` (22 tools).
+`ywriter-mcp` (22 tools) y `trelby-mcp` (24 tools).
 
 ```bash
 python3 tools/mcp_probe.py --command "python3 server.py" --cwd mcp/ywriter-mcp

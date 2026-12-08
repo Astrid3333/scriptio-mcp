@@ -26,19 +26,28 @@ hace falta venv. `run_server.sh` fija `PYTHONPATH` a `$PWD:$PWD/..` y admite
 
 ## Tools
 
-`ywriter-mcp` (20): lectura `yw_project_info`, `yw_list_scenes`,
+`ywriter-mcp` (22): lectura `yw_project_info`, `yw_list_scenes`,
 `yw_read_scene`, `yw_list_chapters`, `yw_list_characters`,
 `yw_list_locations`, `yw_search`, `yw_get_scene_metadata`, `yw_stats`,
-`yw_character_scenes`, `yw_screen_time`, `yw_history`;
+`yw_character_scenes`, `yw_screen_time`, `yw_history`, `yw_list_templates`;
 escritura `yw_update_scene`, `yw_append_scene`, `yw_create_scene`,
 `yw_update_chapter`, `yw_set_scene_status`, `yw_set_scene_characters`,
-`yw_delete_scene`, `yw_set_scene_metadata`.
+`yw_delete_scene`, `yw_set_scene_metadata`, `yw_apply_template`.
 
 `yw_get_scene_metadata` expone los campos que yWriter 7 guarda de verdad
 (objetivo, conflicto, desenlace, etiquetas, hora, linea temporal, reaccion,
 subtrama y campos libres); `yw_stats` cuenta escenas, capitulos, personajes,
 palabras y paginas estimadas. El POV no se guarda por escena: se devuelve
 derivado del primer personaje y marcado como tal.
+
+`yw_apply_template` y `tr_apply_template` crean el esqueleto de una historia
+desde una plantilla de estructura (`tres_actos`, `beat_sheet`,
+`historia_corta`; ver `yw_list_templates` / `tr_list_templates`, catalogo en
+`mcp/scriptio/templates.py`). En yWriter se crea un capitulo por acto y una
+escena por beat, con el objetivo, el conflicto y el desenlace en los campos que
+la aplicacion ya guarda; en Trelby, un salto de acto por capitulo y una
+escena por beat, con esos datos en una nota (las notas no se imprimen). La
+plantilla se anade al final: no borra lo que ya habia.
 
 `yw_history` y `tr_history` devuelven el historial de cambios del guion
 (quien, cuando y que se cambio). Ni yWriter ni Trelby guardan historial: la
@@ -57,14 +66,14 @@ guarda). `yw_character_scenes` lista las escenas de cada personaje y
 habla, las palabras de la escena se atribuyen al personaje que aparece en
 ella y el resultado va etiquetado como estimacion.
 
-`trelby-mcp` (22): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
+`trelby-mcp` (24): lectura `tr_info`, `tr_read_screenplay`, `tr_list_scenes`,
 `tr_read_scene`, `tr_scene_content`, `tr_list_characters`, `tr_search`,
 `tr_get_config`, `tr_stats`, `tr_export`, `tr_import`, `tr_compare_scripts`,
 `tr_character_report`, `tr_screen_time`, `tr_character_dialogues`, `tr_moods`,
-`tr_history`;
+`tr_history`, `tr_list_templates`;
 escritura
 `tr_set_scene_heading`, `tr_update_element`, `tr_append_element`,
-`tr_insert_scene`, `tr_delete_element`.
+`tr_insert_scene`, `tr_delete_element`, `tr_apply_template`.
 
 `tr_export` escribe una copia del guion en `txt`, `html`, `fdx` o `fountain`
 sin modificar el `.trelby`. Los cuatro formatos coinciden byte a byte con los
@@ -168,9 +177,9 @@ Cada suite lleva su propio fixture en `tests/fixtures/`, asi que no depende
 de `/tmp` ni de descargas:
 
 ```bash
-python3 -m unittest discover -s mcp/ywriter-mcp/tests   # 43 tests
-python3 -m unittest discover -s mcp/trelby-mcp/tests    # 59 tests
-python3 -m unittest discover -s mcp/scriptio/tests      # 22 tests
+python3 -m unittest discover -s mcp/ywriter-mcp/tests   # 80 tests
+python3 -m unittest discover -s mcp/trelby-mcp/tests    # 65 tests
+python3 -m unittest discover -s mcp/scriptio/tests      # 29 tests
 ```
 
 ### Verificacion cruzada contra las aplicaciones reales
@@ -198,11 +207,16 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
   **14 personajes, 83 intervenciones y 1260 palabras coinciden**.
 - `tools/ywriter_crosscheck.py` compara tambien los metadatos de escena
   (objetivo, conflicto, desenlace y etiquetas) contra PyWriter.
+- Ademas, **ambos** scripts verifican la escritura: editan una copia (estado,
+  metadatos, valoracion, variables de escena, capitulo y escena nuevos, orden
+  de las escenas, plantilla) y piden a la aplicacion real que la relea. Sin
+  esta comprobacion, una escritura que dejara el archivo ilegible pasaria la
+  verificacion de lectura y solo se descubriria al abrir el guion.
 
 ### Sonda MCP
 
 `tools/mcp_probe.py` (JSON-RPC por stdio) verifica el handshake:
-`ywriter-mcp` (20 tools) y `trelby-mcp` (22 tools), ambas respondiendo
+`ywriter-mcp` (22 tools) y `trelby-mcp` (24 tools), ambas respondiendo
 `serverInfo` con el nombre esperado.
 
 ## Errores reales encontrados y corregidos
@@ -219,3 +233,17 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
 4. El parser de Trelby no validaba la gramatica: aceptaba archivos que
    Trelby rechaza (tipos mezclados, ultima linea sin `.`).
 5. `update_element` dejaba un lb `.` en lineas no finales.
+6. `yw_set_scene_status` escribia el estado como texto (`Draft`) en el
+   `<Status>` de la escena; PyWriter lo lee con `int()` y yWriter espera un
+   numero. Ahora se escribe el codigo (1..5) y se acepta el nombre, el
+   alias historico o el numero.
+7. `set_scene_metadata` escribia las variables de escena (`Field_SceneType`,
+   `Field_SceneArcs`) como hijas directas de `<SCENE>`, donde la aplicacion
+   las ignora. Ahora van dentro de `<Fields>`.
+8. Las escenas nuevas no se registraban en la lista `<ScID>` del capitulo, y
+   el orden de las escenas se tomaba de la seccion `<SCENES>` (que es solo el
+   almacen). Ahora `create_scene` anade el `<ScID>` y `move_scene` reordena
+   esa lista.
+9. `create_scene` copiaba de otra escena etiquetas que no debian copiarse
+   (estado, unused, ...) y no recalculaba los contadores de palabras y
+   letras con el algoritmo de PyWriter.

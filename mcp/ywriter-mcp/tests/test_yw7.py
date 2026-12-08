@@ -17,7 +17,12 @@ from lxml import etree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from yw7 import Yw7Error, Yw7Project  # noqa: E402
+from yw7 import (  # noqa: E402
+    Yw7Error,
+    Yw7Project,
+    scene_status_code,
+    scene_status_name,
+)
 
 FIXTURE = HERE / "fixtures" / "minimal.yw7"
 EXTERNAL = Path(
@@ -157,16 +162,24 @@ class MetadataTests(unittest.TestCase):
     def test_set_metadata_writes_free_fields_and_timeline(self):
         self.project.set_scene_metadata(
             "1",
-            campos_libres={"Field1": "7"},
+            campos_libres={"Field1": "3"},
             linea_temporal={"day": "3", "lasts_hours": "2"},
             estructura={"sub_plot": "1"},
         )
         meta = self.project.scene_metadata("1")
-        self.assertEqual(meta["campos_libres"]["Field1"], "7")
+        self.assertEqual(meta["campos_libres"]["Field1"], "3")
         self.assertEqual(meta["linea_temporal"]["day"], "3")
         self.assertEqual(meta["linea_temporal"]["lasts_hours"], "2")
         self.assertEqual(meta["estructura"]["sub_plot"], "1")
         etree.fromstring(self.project.to_bytes())
+
+    def test_set_metadata_rejects_rating_out_of_range(self):
+        with self.assertRaises(Yw7Error):
+            self.project.set_scene_metadata("1", campos_libres={"Field1": "7"})
+
+    def test_set_metadata_rejects_non_numeric_rating(self):
+        with self.assertRaises(Yw7Error):
+            self.project.set_scene_metadata("1", campos_libres={"Field1": "alta"})
 
     def test_set_metadata_rejects_unknown_free_field(self):
         with self.assertRaises(Yw7Error):
@@ -346,6 +359,222 @@ class EditTests(unittest.TestCase):
         self.project.update_chapter("1", title="Nuevo capitulo")
         again = self._reload(self.project.to_bytes())
         self.assertEqual(again.chapter("1").title, "Nuevo capitulo")
+
+
+class StatusTests(unittest.TestCase):
+    """El campo <Status> guarda un numero, no un texto."""
+
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_status_name_of_code(self):
+        self.assertEqual(scene_status_name("1"), "Outline")
+        self.assertEqual(scene_status_name("4"), "2nd Edit")
+        self.assertEqual(scene_status_name("5"), "Done")
+
+    def test_status_code_accepts_names_aliases_and_numbers(self):
+        self.assertEqual(scene_status_code("Draft"), 2)
+        self.assertEqual(scene_status_code("2nd edit"), 4)
+        self.assertEqual(scene_status_code("Not Started"), 1)
+        self.assertEqual(scene_status_code("proofed"), 4)
+        self.assertEqual(scene_status_code(3), 3)
+        self.assertEqual(scene_status_code("5"), 5)
+
+    def test_unknown_status_is_rejected(self):
+        with self.assertRaises(Yw7Error):
+            scene_status_code("Terminado")
+
+    def test_status_out_of_range_is_rejected(self):
+        with self.assertRaises(Yw7Error):
+            scene_status_code(9)
+
+    def test_scene_exposes_status_name_and_code(self):
+        scene = self.project.scene("1")
+        self.assertEqual(scene.status, "Outline")
+        self.assertEqual(scene.status_code, "1")
+        self.assertEqual(scene.as_dict()["status"], "Outline")
+        self.assertEqual(scene.as_dict()["status_code"], "1")
+
+    def test_update_scene_writes_status_as_number(self):
+        self.project.update_scene("1", status="2nd edit")
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Status>4</Status>", raw)
+        self.assertEqual(self.project.scene("1").status, "2nd Edit")
+
+    def test_set_metadata_writes_status_as_number(self):
+        self.project.set_scene_metadata("1", status="done")
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Status>5</Status>", raw)
+
+
+class FieldsTests(unittest.TestCase):
+    """Las variables de escena viven dentro de <Fields>."""
+
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_scene_arcs_are_written_inside_fields(self):
+        self.project.set_scene_metadata(
+            "1", variables_escena={"Field_SceneArcs": "Arco uno;Arco dos"}
+        )
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Fields>", raw)
+        self.assertIn("<Field_SceneArcs>Arco uno;Arco dos</Field_SceneArcs>", raw)
+        self.assertLess(raw.index("<Fields>"), raw.index("<Field_SceneArcs>"))
+        meta = self.project.scene_metadata("1")
+        self.assertEqual(meta["variables_escena"]["Field_SceneArcs"], "Arco uno;Arco dos")
+
+    def test_scene_type_notes_writes_unused_and_field(self):
+        self.project.set_scene_metadata("1", variables_escena={"Field_SceneType": "1"})
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Unused>-1</Unused>", raw)
+        self.assertIn("<Field_SceneType>1</Field_SceneType>", raw)
+        self.assertEqual(self.project.scene_metadata("1")["tipo_escena"], "notes")
+
+    def test_scene_type_normal_removes_unused(self):
+        self.project.set_scene_metadata("1", variables_escena={"Field_SceneType": "1"})
+        self.project.set_scene_metadata("1", variables_escena={"Field_SceneType": ""})
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertNotIn("<Unused>", raw)
+        self.assertNotIn("<Field_SceneType>", raw)
+        self.assertEqual(self.project.scene_metadata("1")["tipo_escena"], "normal")
+
+    def test_scene_type_unused_writes_unused_and_zero(self):
+        self.project.set_scene_metadata("1", variables_escena={"Field_SceneType": "0"})
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Unused>-1</Unused>", raw)
+        self.assertIn("<Field_SceneType>0</Field_SceneType>", raw)
+        self.assertEqual(self.project.scene_metadata("1")["tipo_escena"], "unused")
+
+    def test_fields_container_keeps_the_file_indentation(self):
+        self.project.set_scene_metadata(
+            "1", variables_escena={"Field_SceneArcs": "Arco"}
+        )
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("\t\t<Fields>\r\n\t\t\t<Field_SceneArcs>", raw)
+
+
+class ChapterTests(unittest.TestCase):
+    """El capitulo de una escena lo deciden las listas <ScID>."""
+
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def _add_second_chapter(self, scene_ids):
+        """Clona el capitulo 1 como capitulo 2 con las escenas indicadas."""
+        from copy import deepcopy
+
+        section = self.project._section("CHAPTERS")
+        source = section.findall("CHAPTER")[0]
+        source_box = source.find("Scenes")
+        for scid in list(source_box.findall("ScID")):
+            if (scid.text or "").strip() in {str(s) for s in scene_ids}:
+                source_box.remove(scid)
+        clone = deepcopy(source)
+        clone.find("ID").text = "2"
+        clone.find("Title").text = "Segundo capitulo"
+        box = clone.find("Scenes")
+        for scid in list(box.findall("ScID")):
+            box.remove(scid)
+        for sid in scene_ids:
+            scid = etree.SubElement(box, "ScID")
+            scid.text = str(sid)
+        source.addnext(clone)
+        return clone
+
+    def test_chapter_comes_from_the_scid_list(self):
+        self.assertEqual(self.project.scene("1").chapter_id, "1")
+
+    def test_create_scene_registers_the_scene_in_the_chapter(self):
+        result = self.project.create_scene("Escena nueva", content="Texto.")
+        new_id = result["scene_id"]
+        chapter = self.project.chapter("1")
+        self.assertIn(new_id, chapter.scene_ids)
+        self.assertEqual(self.project.scene(new_id).chapter_id, "1")
+
+    def test_create_scene_writes_a_numeric_status(self):
+        result = self.project.create_scene("Escena nueva")
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn(f"<ID>{result['scene_id']}</ID>", raw)
+        self.assertIn("<Status>1</Status>", raw)
+        self.assertNotIn("<Status></Status>", raw)
+        self.assertNotIn("<Status/>", raw)
+
+    def test_create_scene_does_not_copy_tags_from_another_scene(self):
+        self.project.update_scene("1", status="done")
+        self.project.set_scene_metadata("1", goal="Objetivo ajeno")
+        self.project.create_scene("Escena nueva")
+        new_id = self.project.scene("2").id
+        created = [s for s in self.project.scenes() if s.title == "Escena nueva"][0]
+        self.assertEqual(created.status, "Outline")
+        self.assertEqual(created.goal, "")
+        self.assertNotEqual(new_id, "")
+
+    def test_create_scene_counts_words_and_letters(self):
+        result = self.project.create_scene("Escena", content="Una frase de prueba.")
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<WordCount>4</WordCount>", raw)
+        self.assertIn("<LetterCount>20</LetterCount>", raw)
+        self.assertTrue(result["scene_id"])
+
+    def test_move_scene_rejects_an_anchor_in_another_chapter(self):
+        self._add_second_chapter(["2"])
+        with self.assertRaises(Yw7Error):
+            self.project.move_scene("2", "1")
+
+    def test_update_scene_moves_the_scene_to_another_chapter(self):
+        self._add_second_chapter([])
+        self.project.update_scene("2", chapter_id="2")
+        self.assertEqual(self.project.chapter("1").scene_ids, ["1"])
+        self.assertEqual(self.project.chapter("2").scene_ids, ["2"])
+        self.assertEqual(self.project.scene("2").chapter_id, "2")
+
+    def test_move_scene_reorders_the_scid_list(self):
+        result = self.project.create_scene("Escena nueva", content="Texto.")
+        new_id = result["scene_id"]
+        self.project.move_scene(new_id, "1")
+        self.assertEqual(self.project.chapter("1").scene_ids, ["1", new_id, "2"])
+
+
+class WhitespaceTests(unittest.TestCase):
+    """La escritura no debe pegar el texto a las etiquetas."""
+
+    def setUp(self):
+        self.project = Yw7Project.load(FIXTURE)
+
+    def test_new_tags_do_not_glue_text_to_the_previous_tag(self):
+        self.project.set_scene_metadata(
+            "1", goal="Quiere salir", conflict="La puerta", outcome="Sale"
+        )
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertNotIn("</SceneContent><", raw.replace("\r\n", "\n"))
+        self.assertIn("<Goal><![CDATA[Quiere salir]]></Goal>", raw)
+
+    def test_scene_content_is_not_pasted_to_the_status(self):
+        self.project.update_scene("1", status="draft")
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("<Status>2</Status>", raw)
+
+    def test_written_file_is_wellformed_and_reloadable(self):
+        self.project.set_scene_metadata("1", goal="G", variables_escena={"Field_SceneArcs": "A"})
+        self.project.create_scene("Nueva", content="Texto.", chapter_id="1")
+        data = self.project.to_bytes()
+        etree.fromstring(data)
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".yw7", delete=False) as fh:
+            fh.write(data)
+            name = fh.name
+        reloaded = Yw7Project.load(name)
+        self.assertEqual(reloaded.scene_metadata("1")["goal"], "G")
+        self.assertEqual(
+            reloaded.scene_metadata("1")["variables_escena"]["Field_SceneArcs"], "A"
+        )
+
+    def test_new_scene_uses_the_file_indentation(self):
+        self.project.create_scene("Nueva", content="Texto.", chapter_id="1")
+        raw = self.project.to_bytes().decode("utf-8")
+        self.assertIn("\t<SCENE>\r\n\t\t<ID>", raw)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ Herramientas de escritura (crean respaldo fechado antes de tocar el archivo y
 se niegan a escribir si el proyecto esta abierto o acaba de ser modificado):
     yw_update_scene, yw_append_scene, yw_create_scene, yw_update_chapter,
     yw_set_scene_status, yw_set_scene_characters, yw_set_scene_metadata,
-    yw_delete_scene
+    yw_delete_scene, yw_list_templates, yw_apply_template
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from mcp.server.fastmcp import FastMCP
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scriptio import history, safety  # noqa: E402
+from scriptio import templates as templates_lib  # noqa: E402
 from yw7 import Yw7Error, Yw7Project  # noqa: E402
 
 mcp = FastMCP(
@@ -100,14 +101,28 @@ def yw_list_scenes(
     path: str,
     chapter_id: str | None = None,
     status: str | None = None,
+    order: str = "manuscript",
 ) -> list[dict]:
-    """Lista las escenas del proyecto; opcionalmente filtra por capitulo o por estado."""
-    scenes = _load(path).scenes()
+    """Lista las escenas del proyecto; opcionalmente filtra por capitulo o por estado.
+
+    El estado se puede filtrar por su nombre de yWriter (Outline, Draft,
+    1st Edit, 2nd Edit, Done) o por su numero (1 a 5).
+
+    `order` decide el orden de la lista: "manuscript" (el orden con el que se
+    monta el manuscrito: capitulo a capitulo y, dentro de cada uno, el de su
+    lista <ScID>) o "file" (tal y como estan guardadas en el archivo).
+    """
+    project = _load(path)
+    scenes = project.ordered_scenes() if order == "manuscript" else project.scenes()
     if chapter_id is not None:
         scenes = [s for s in scenes if s.chapter_id == str(chapter_id)]
     if status is not None:
-        wanted = status.lower()
-        scenes = [s for s in scenes if s.status.lower() == wanted]
+        wanted = str(status).strip().lower()
+        scenes = [
+            s
+            for s in scenes
+            if s.status.lower() == wanted or s.status_code == wanted
+        ]
     return [s.as_dict() for s in scenes]
 
 
@@ -183,9 +198,9 @@ def yw_get_scene_metadata(path: str, scene_id: str) -> dict:
 
     Devuelve los campos que yWriter 7 guarda de verdad en el archivo:
     objetivo (`goal`), conflicto (`conflict`), resultado (`outcome`),
-    etiquetas (`tags`), los cuatro campos libres (`campos_libres`), las
-    variables de escena (`variables_escena`), la linea temporal y los
-    indicadores de estructura.
+    etiquetas (`tags`), las cuatro valoraciones (`campos_libres`, Field1..Field4
+    con valores de 1 a 5), las variables de escena (`variables_escena`), la
+    linea temporal y los indicadores de estructura.
 
     Ojo: el formato .yw7 **no** guarda un POV por escena. El campo `pov` que
     aparece en la respuesta es una lectura derivada del primer personaje de
@@ -231,7 +246,11 @@ def yw_update_scene(
     chapter_id: str | None = None,
     author: str = "",
 ) -> dict:
-    """Actualiza campos de una escena. Solo se modifican los campos indicados (None = no tocar)."""
+    """Actualiza campos de una escena. Solo se modifican los campos indicados (None = no tocar).
+
+    `status` admite el nombre de yWriter (Outline, Draft, 1st Edit, 2nd Edit,
+    Done) o su numero. `chapter_id` mueve la escena a otro capitulo.
+    """
     project = _load(path)
     result = project.update_scene(
         scene_id,
@@ -270,7 +289,15 @@ def yw_create_scene(
     after_scene_id: str | None = None,
     author: str = "",
 ) -> dict:
-    """Crea una escena nueva al final del proyecto (o justo despues de after_scene_id)."""
+    """Crea una escena nueva y la registra en el capitulo que le toca.
+
+    El capitulo se decide asi: si se da `chapter_id`, se usa ese; si se da
+    `after_scene_id`, se usa el capitulo de esa escena; si el proyecto tiene
+    un solo capitulo, se usa ese; si no, hay que indicar `chapter_id`.
+
+    `after_scene_id` coloca la escena nueva justo despues de otra (es el
+    orden con el que yWriter monta el manuscrito).
+    """
     project = _load(path)
     result = project.create_scene(
         title,
@@ -314,11 +341,15 @@ def yw_set_scene_metadata(
 ) -> dict:
     """Escribe los metadatos narrativos de una escena.
 
-    Solo se modifican los campos indicados (None = no tocar). Los cuatro
-    `campos_libres` (Field1..Field4) son los que yWriter deja libres: un
-    uso habitual es guardar ahi tension, romance, humor o suspense, pero el
-    archivo no les da un significado fijo, asi que la etiqueta la decide
-    quien los escribe.
+    Solo se modifican los campos indicados (None = no tocar).
+
+    `campos_libres` son las cuatro valoraciones de la escena (Field1..Field4),
+    con un valor de 1 a 5; el nombre de cada una lo fija el proyecto en
+    FieldTitle1..FieldTitle4 (tension, romance... depende del proyecto).
+
+    `variables_escena` acepta `Field_SceneType` (1 = notas, 2 = tareas,
+    0 = escena sin usar; se escribe tambien la marca `<Unused>` que yWriter
+    espera) y `Field_SceneArcs` (los arcos a los que pertenece la escena).
     """
     project = _load(path)
     result = project.set_scene_metadata(
@@ -340,7 +371,12 @@ def yw_set_scene_metadata(
 def yw_set_scene_status(
     path: str, scene_id: str, status: str, author: str = ""
 ) -> dict:
-    """Cambia el estado de una escena (Not Started, Draft, Revised, Proofed, Done)."""
+    """Cambia el estado de una escena.
+
+    Los estados de yWriter 7 son: Outline (1), Draft (2), 1st Edit (3),
+    2nd Edit (4) y Done (5). Se admite el nombre o el numero; tambien los
+    nombres antiguos del MCP (Not Started, Revised, Proofed).
+    """
     project = _load(path)
     result = project.update_scene(scene_id, status=status)
     return _commit(path, project, result, "yw_set_scene_status", author)
@@ -362,6 +398,69 @@ def yw_delete_scene(path: str, scene_id: str, author: str = "") -> dict:
     project = _load(path)
     result = project.delete_scene(scene_id)
     return _commit(path, project, result, "yw_delete_scene", author)
+
+
+@mcp.tool()
+def yw_list_templates() -> list[dict]:
+    """Lista las plantillas de estructura narrativa disponibles.
+
+    Cada plantilla indica sus capitulos y sus escenas, con el objetivo, el
+    conflicto y el desenlace de cada una.
+    """
+    return templates_lib.describe_templates()
+
+
+@mcp.tool()
+def yw_apply_template(
+    path: str,
+    template: str = "tres_actos",
+    author: str = "",
+) -> dict:
+    """Aplica una plantilla de estructura al proyecto.
+
+    Crea un capitulo por cada acto de la plantilla y una escena por cada
+    beat, con el objetivo, el conflicto y el desenlace en los campos que
+    yWriter ya entiende. Las escenas quedan en estado Outline y anadidas al
+    final de cada capitulo.
+
+    Plantillas: tres_actos, beat_sheet, historia_corta (ver yw_list_templates).
+
+    La plantilla se anade al proyecto: no borra ni modifica lo que ya hay.
+    """
+    try:
+        tpl = templates_lib.get_template(template)
+    except ValueError as exc:
+        raise Yw7Error(str(exc)) from exc
+    project = _load(path)
+    created_chapters: list[str] = []
+    created_scenes: list[str] = []
+    for chapter in tpl.chapters:
+        chapter_result = project.create_chapter(chapter.title, chapter.desc)
+        chapter_id = chapter_result["chapter_id"]
+        created_chapters.append(chapter_id)
+        for scene in chapter.scenes:
+            result = project.create_scene(
+                scene.title,
+                content="",
+                chapter_id=chapter_id,
+            )
+            scene_id = result["scene_id"]
+            created_scenes.append(scene_id)
+            if scene.goal or scene.conflict or scene.outcome:
+                project.set_scene_metadata(
+                    scene_id,
+                    goal=scene.goal or None,
+                    conflict=scene.conflict or None,
+                    outcome=scene.outcome or None,
+                )
+    result = {
+        "template": tpl.name,
+        "chapters": created_chapters,
+        "scenes": created_scenes,
+        "chapter_count": len(created_chapters),
+        "scene_count": len(created_scenes),
+    }
+    return _commit(path, project, result, "yw_apply_template", author)
 
 
 if __name__ == "__main__":

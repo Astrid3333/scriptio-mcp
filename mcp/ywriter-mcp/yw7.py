@@ -27,13 +27,168 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scriptio.moods import detect_moods  # noqa: E402
 
-SCENE_STATUSES = (
-    "Not Started",
-    "Draft",
-    "Revised",
-    "Proofed",
-    "Done",
+# El campo <Status> de una escena guarda un entero, no un texto: PyWriter
+# (implementacion independiente del formato .yw7 de yWriter 7) lo lee con
+# int() y su modelo declara 1=Outline, 2=Draft, 3=1st Edit, 4=2nd Edit,
+# 5=Done. Escribir el nombre ("Draft") produce un archivo que yWriter y
+# PyWriter no pueden leer.
+SCENE_STATUS_CODES = {
+    "Outline": 1,
+    "Draft": 2,
+    "1st Edit": 3,
+    "2nd Edit": 4,
+    "Done": 5,
+}
+SCENE_STATUS_NAMES = {code: name for name, code in SCENE_STATUS_CODES.items()}
+SCENE_STATUS_BY_NAME = {name.lower(): code for name, code in SCENE_STATUS_CODES.items()}
+# Nombres que el propio MCP uso antes de conocer el formato; se conservan
+# como alias, en el mismo orden de progreso que los nombres reales.
+SCENE_STATUS_ALIASES = {
+    "not started": 1,
+    "revised": 3,
+    "proofed": 4,
+}
+DEFAULT_SCENE_STATUS = 1
+
+
+def scene_status_code(value) -> int:
+    """Convierte un estado de escena al entero que guarda el archivo.
+
+    Acepta el nombre canonico de yWriter ("Outline", "1st Edit"...), los
+    alias historicos del MCP, un entero o su texto ("4").
+    """
+    if isinstance(value, bool):
+        raise Yw7Error(f"Estado de escena desconocido: {value!r}")
+    if isinstance(value, int):
+        code = value
+    else:
+        text = str(value).strip()
+        if text.isdigit():
+            code = int(text)
+        else:
+            key = text.lower()
+            code = SCENE_STATUS_BY_NAME.get(key, SCENE_STATUS_ALIASES.get(key))
+            if code is None:
+                raise Yw7Error(
+                    f"Estado de escena desconocido: {value!r}. "
+                    "Valores: "
+                    + ", ".join(
+                        f"{name} ({code})" for name, code in SCENE_STATUS_CODES.items()
+                    )
+                    + " (tambien se admite el numero)"
+                )
+    if code not in SCENE_STATUS_NAMES:
+        raise Yw7Error(
+            f"Estado de escena fuera de rango: {value!r} "
+            f"(valores 1-5: {', '.join(SCENE_STATUS_NAMES[c] for c in sorted(SCENE_STATUS_NAMES))})"
+        )
+    return code
+
+
+def scene_status_name(value) -> str:
+    """Nombre canonico del estado; cadena vacia si el archivo no lo tiene."""
+    try:
+        code = scene_status_code(value)
+    except Yw7Error:
+        return ""
+    return SCENE_STATUS_NAMES[code]
+
+
+# Orden canonico de las etiquetas dentro de una escena. yWriter no exige un
+# orden (el corpus tiene 57 secuencias distintas) y PyWriter lee cada
+# etiqueta por nombre, asi que esta lista solo sirve para insertar las
+# etiquetas nuevas en un sitio razonable sin reordenar las existentes.
+SCENE_TAG_ORDER = (
+    "ID",
+    "Title",
+    "Desc",
+    "Tags",
+    "ImageFile",
+    "RTFFile",
+    "Notes",
+    "Unused",
+    "Fields",
+    "BelongsToChID",
+    "Minute",
+    "Hour",
+    "Day",
+    "SpecificDateMode",
+    "SpecificDateTime",
+    "LastsMinutes",
+    "LastsHours",
+    "LastsDays",
+    "Field1",
+    "Field2",
+    "Field3",
+    "Field4",
+    "Status",
+    "WordCount",
+    "LetterCount",
+    "Characters",
+    "Locations",
+    "Items",
+    "SceneContent",
+    "Goal",
+    "Conflict",
+    "Outcome",
 )
+
+CHAPTER_TAG_ORDER = (
+    "ID",
+    "Title",
+    "Desc",
+    "Unused",
+    "Fields",
+    "SortOrder",
+    "Type",
+    "ChapterType",
+    "SectionStart",
+    "Scenes",
+)
+
+# Tipos de escena segun yWriter 7.1.3: la pareja <Unused> + <Field_SceneType>
+# dentro de <Fields> es la que la aplicacion lee para saber si una escena es
+# normal, de notas, de tareas o esta sin usar.
+SCENE_TYPE_CODES = {"normal": "", "notes": "1", "todo": "2", "unused": "0"}
+SCENE_TYPE_NAMES = {code: name for name, code in SCENE_TYPE_CODES.items() if code}
+
+# Contadores de palabras y letras: el mismo algoritmo de PyWriter (que es el
+# que usa yWriter), para que un archivo creado aqui no aparezca con
+# contadores que la aplicacion corrigeria al guardar.
+_ADDITIONAL_WORD_LIMITS = re.compile(r"--|—|–")
+_NO_WORD_LIMITS = re.compile(r"\[.+?\]|/\*.+?\*/|-|^\>", re.MULTILINE)
+_NON_LETTERS = re.compile(r"\[.+?\]|/\*.+?\*/|\n|\r")
+
+
+def count_words(text: str) -> int:
+    """Palabras del texto de escena, como las cuenta PyWriter."""
+    cleaned = _NO_WORD_LIMITS.sub("", _ADDITIONAL_WORD_LIMITS.sub(" ", text or ""))
+    return len(cleaned.split())
+
+
+def count_letters(text: str) -> int:
+    """Letras del texto de escena, como las cuenta PyWriter."""
+    return len(_NON_LETTERS.sub("", text or ""))
+
+
+def _element_children(el) -> list:
+    """Hijos que son etiquetas (ignora comentarios y Processing Instructions)."""
+    return [child for child in el if isinstance(child.tag, str)]
+
+
+def _mode(values: list[str]) -> str:
+    """Valor mas frecuente; en caso de empate gana el primero."""
+    if not values:
+        return ""
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    best = values[0]
+    for value in values:
+        if counts[value] > counts[best]:
+            best = value
+    return best
+
 
 _EMPTY_TAG_SPACE_RE = re.compile(r"<([A-Za-z0-9_]+) />")
 _EMPTY_TAG_COMPACT_RE = re.compile(r"<([A-Za-z0-9_]+)/>")
@@ -61,6 +216,7 @@ class Scene:
     notes: str = ""
     chapter_id: str = ""
     status: str = ""
+    status_code: str = ""
     content: str = ""
     word_count: str = ""
     letter_count: str = ""
@@ -96,6 +252,7 @@ class Scene:
             "notes": self.notes,
             "chapter_id": self.chapter_id,
             "status": self.status,
+            "status_code": self.status_code,
             "word_count": self.word_count,
             "letter_count": self.letter_count,
             "character_ids": self.character_ids,
@@ -219,6 +376,8 @@ class Yw7Project:
             raise Yw7Error(
                 f"No parece un proyecto yWriter 7 (raiz <{getattr(self.root, 'tag', '?')}>)."
             )
+        self._unit_cache: str | None = None
+        self._sep_cache: dict[str, str] = {}
 
     # ------------------------------------------------------------------ carga
 
@@ -261,55 +420,186 @@ class Yw7Project:
     def _section(self, name: str):
         return self.root.find(name)
 
-    def _indent_unit(self, parent) -> str:
+    def _indent_unit(self) -> str:
         """Unidad de sangria deducida del propio documento."""
-        parent_indent = _line_indent(parent.tail)
-        for child in parent:
-            if not isinstance(child.tag, str):
-                continue
-            child_indent = _line_indent(child.tail)
-            if child_indent.startswith(parent_indent) and len(child_indent) > len(
-                parent_indent
-            ):
-                return child_indent[len(parent_indent) :]
-            if child_indent and parent_indent == "":
-                return child_indent
-        return "\t" if "\t" in (parent.text or "") else "  "
+        if self._unit_cache is None:
+            unit = "\t"
+            for el in self.root.iter():
+                if el is self.root:
+                    continue
+                kids = _element_children(el)
+                if not kids:
+                    continue
+                parent_level = self._level(el)
+                child_level = self._level(kids[0])
+                if child_level.startswith(parent_level) and len(child_level) > len(
+                    parent_level
+                ):
+                    unit = child_level[len(parent_level) :]
+                    break
+            self._unit_cache = unit
+        return self._unit_cache
 
-    def _append_element(self, parent, tag: str, reference=None):
-        """Crea un elemento hijo respetando sangria y orden de la seccion."""
-        children = [c for c in parent if isinstance(c.tag, str)]
-        new = etree.SubElement(parent, tag)
-        if reference is not None:
-            for child in reference:
-                if isinstance(child.tag, str):
-                    etree.SubElement(new, child.tag)
-            lead = reference.text or ""
-            close_indent = (
-                _line_indent(children[-1].tail)
-                if children
-                else _line_indent(parent.tail)
-            )
-        elif children:
-            lead = children[0].text or ""
-            close_indent = _line_indent(children[-1].tail)
+    def _level(self, el) -> str:
+        """Sangria de la linea en la que se abre `el`.
+
+        En XML plano el espacio entre etiquetas vive en `parent.text` (antes
+        del primer hijo) y en `child.tail` (despues de cada hijo), asi que la
+        sangria de un elemento se deduce del hermano anterior o, si es el
+        primero, del texto de su padre.
+        """
+        prev = el.getprevious()
+        if prev is not None:
+            return _line_indent(prev.tail)
+        parent = el.getparent()
+        if parent is not None:
+            return _line_indent(parent.text)
+        return ""
+
+    def _sep_for_level(self, level: str) -> str:
+        """Espacio que el documento usa entre dos hermanos de esa sangria."""
+        if level in self._sep_cache:
+            return self._sep_cache[level]
+        tails: list[str] = []
+        for el in self.root.iter():
+            kids = _element_children(el)
+            if len(kids) < 2:
+                continue
+            if self._level(kids[0]) != level:
+                continue
+            tails.extend(k.tail or "" for k in kids[:-1])
+        sep = _mode(tails) if tails else "\n" + level
+        self._sep_cache[level] = sep
+        return sep
+
+    def _sep_for(self, parent, child_tag: str, level: str) -> str:
+        """Separador entre los hijos de `parent`.
+
+        Se busca primero en otros contenedores con hijos del mismo tipo (la
+        convencion del archivo) y, si no hay, en los hermanos de esa sangria.
+        """
+        if child_tag:
+            candidates: list[str] = []
+            for el in self.root.iter():
+                if el is parent:
+                    continue
+                kids = _element_children(el)
+                if len(kids) < 2 or kids[0].tag != child_tag:
+                    continue
+                candidates.extend(k.tail or "" for k in kids[:-1])
+            if candidates:
+                return _mode(candidates)
+        return self._sep_for_level(level)
+
+    def _sep_close(self, parent, child_tag: str = "") -> tuple[str, str]:
+        """(separador entre hijos, cierre tras el ultimo hijo) de un contenedor.
+
+        En los archivos de yWriter todos los hijos de un contenedor se
+        separan igual y el ultimo deja el espacio que lleva al cierre del
+        contenedor. Los valores se copian del archivo: no se imponen.
+        """
+        kids = _element_children(parent)
+        if len(kids) >= 2:
+            sep = _mode([k.tail or "" for k in kids[:-1]])
+            return sep, (kids[-1].tail or "")
+        if len(kids) == 1:
+            close = kids[0].tail or ""
+            return self._sep_for(parent, child_tag, self._level(kids[0])), close
+        level = self._level(parent)
+        close = parent.text or "\n" + level
+        return self._sep_for(parent, child_tag, level + self._indent_unit()), close
+
+    def _insert(self, parent, tag: str, index: int | None = None, text=None):
+        """Crea un hijo respetando la sangria y los saltos de linea del archivo.
+
+        El patron se copia del propio documento: el separador entre hermanos
+        y el cierre del contenedor se deducen de los hijos que ya hay.
+        """
+        kids = _element_children(parent)
+        if not kids:
+            level = self._level(parent)
+            close = parent.text or "\n" + level
+            parent.text = "\n" + level + self._indent_unit()
+            new = etree.SubElement(parent, tag)
+            new.text = text
+            new.tail = close
+            return new
+        child_level = self._level(kids[0])
+        sep, close = self._sep_close(parent, tag)
+        if index is None:
+            new = etree.SubElement(parent, tag)
+            new.text = text
+            new.tail = close
+            prev = kids[-1]
+            if _line_indent(prev.tail or "") != child_level:
+                prev.tail = sep
+            return new
+        new = etree.Element(tag)
+        new.text = text
+        parent.insert(index, new)
+        following = new.getnext()
+        prev = new.getprevious()
+        if following is None:
+            new.tail = close
+            if prev is not None and _line_indent(prev.tail or "") != child_level:
+                prev.tail = sep
         else:
-            unit = self._indent_unit(parent)
-            lead = "\n" + _line_indent(parent.tail) + unit
-            close_indent = _line_indent(parent.tail)
-        new.text = lead
-        if children:
-            children[-1].tail = lead
-        new.tail = close_indent
+            new.tail = sep
+            if prev is not None and _line_indent(prev.tail or "") != child_level:
+                prev.tail = sep
+            if _line_indent(following.tail or "") != child_level:
+                following.tail = sep
         return new
 
-    def _set_text(self, parent, tag: str, value: str | None, cdata: bool = False):
+    def _remove(self, parent, child) -> None:
+        """Quita un hijo dejando el espacio del documento coherente."""
+        prev = child.getprevious()
+        tail = child.tail
+        parent.remove(child)
+        if prev is not None:
+            if tail is not None:
+                prev.tail = tail
+            return
+        if not _element_children(parent):
+            parent.text = "\n" + self._level(parent)
+
+    def _canonical_index(self, parent, order, tag: str) -> int | None:
+        """Posicion en la que insertar `tag` segun el orden canonico.
+
+        No reordena las etiquetas que ya hay: inserta la nueva despues de la
+        ultima etiqueta existente que, en el orden canonico, va antes que ella.
+        """
+        if tag not in order:
+            return None
+        target = order.index(tag)
+        kids = _element_children(parent)
+        previous = None
+        for child in kids:
+            if child.tag in order and order.index(child.tag) < target:
+                previous = child
+        if previous is None:
+            return 0 if kids else None
+        if previous is kids[-1]:
+            return None
+        return list(parent).index(previous) + 1
+
+    def _set_text(
+        self,
+        parent,
+        tag: str,
+        value: str | None,
+        cdata: bool = False,
+        order=None,
+    ):
         """Escribe el texto de un hijo, creandolo si falta."""
         if value is None:
             return None
         child = parent.find(tag)
         if child is None:
-            child = self._append_element(parent, tag)
+            index = None
+            if order is not None:
+                index = self._canonical_index(parent, order, tag)
+            child = self._insert(parent, tag, index=index)
         text = "" if value is None else str(value)
         if cdata and "]]>" not in text:
             child.text = etree.CDATA(text)
@@ -351,15 +641,21 @@ class Yw7Project:
         out: list[Scene] = []
         if section is None:
             return out
+        chapter_map = self._scene_chapter_map()
         for el in section.findall("SCENE"):
+            scene_id = self._txt(el, "ID")
+            status_code = self._txt(el, "Status").strip()
+            fields_el = el.find("Fields")
             out.append(
                 Scene(
-                    id=self._txt(el, "ID"),
+                    id=scene_id,
                     title=self._txt(el, "Title"),
                     desc=self._txt(el, "Desc"),
                     notes=self._txt(el, "Notes"),
-                    chapter_id=self._txt(el, "BelongsToChID"),
-                    status=self._txt(el, "Status"),
+                    chapter_id=chapter_map.get(scene_id)
+                    or self._txt(el, "BelongsToChID"),
+                    status=scene_status_name(status_code) if status_code else "",
+                    status_code=status_code,
                     content=self._txt(el, "SceneContent"),
                     word_count=self._txt(el, "WordCount"),
                     letter_count=self._txt(el, "LetterCount"),
@@ -387,11 +683,54 @@ class Yw7Project:
                     reaction_scene=self._txt(el, "ReactionScene"),
                     sub_plot=self._txt(el, "SubPlot"),
                     append_to_prev=self._txt(el, "AppendToPrev"),
-                    scene_type=self._txt(el, "Field_SceneType"),
-                    scene_arcs=self._txt(el, "Field_SceneArcs"),
+                    scene_type=self._txt(fields_el, "Field_SceneType"),
+                    scene_arcs=self._txt(fields_el, "Field_SceneArcs"),
                 )
             )
         return out
+
+    def _scene_chapter_map(self) -> dict[str, str]:
+        """Capitulo de cada escena segun las listas <ScID> de los capitulos.
+
+        Las listas `<ScID>` son la fuente autoritativa: son las que yWriter y
+        PyWriter usan para ordenar el proyecto (PyWriter reconstruye la
+        lista al guardar). `<BelongsToChID>` es solo una pista: en los
+        proyectos de PyWriter no existe.
+        """
+        mapping: dict[str, str] = {}
+        for chapter in self.chapters():
+            for scene_id in chapter.scene_ids:
+                mapping.setdefault(scene_id, chapter.id)
+        return mapping
+
+    def scene_chapter(self, scene_id: str) -> str:
+        """Capitulo al que pertenece la escena ('' si no esta en ninguno)."""
+        return self._scene_chapter_map().get(str(scene_id), "")
+
+    def ordered_scenes(self) -> list[Scene]:
+        """Escenas en el orden con el que se monta el manuscrito.
+
+       Ese orden es el de las listas <ScID> de cada capitulo, tomadas en el
+        orden de los capitulos; la seccion <SCENES> del archivo es solo el
+        almacen y no coincide con el (es la razon de que `move_scene`
+        reordene la lista <ScID> y no la seccion). Las escenas que no
+        pertenecen a ningun capitulo van al final, en el orden en que
+        aparecen en el archivo.
+        """
+        by_id = {scene.id: scene for scene in self.scenes()}
+        ordered: list[Scene] = []
+        seen: set[str] = set()
+        for chapter in self.chapters():
+            for scene_id in chapter.scene_ids:
+                scene = by_id.get(str(scene_id))
+                if scene is not None and scene.id not in seen:
+                    ordered.append(scene)
+                    seen.add(scene.id)
+        for scene in self.scenes():
+            if scene.id not in seen:
+                ordered.append(scene)
+                seen.add(scene.id)
+        return ordered
 
     def chapters(self) -> list[Chapter]:
         section = self._section("CHAPTERS")
@@ -500,6 +839,7 @@ class Yw7Project:
             "scene_id": scene.id,
             "title": scene.title,
             "status": scene.status,
+            "status_code": scene.status_code,
             "goal": scene.goal,
             "conflict": scene.conflict,
             "outcome": scene.outcome,
@@ -518,10 +858,16 @@ class Yw7Project:
             ],
             "items": list(scene.item_ids),
             "campos_libres": dict(scene.fields),
+            "campos_libres_nota": (
+                "Field1..Field4 son las valoraciones (rating) de la escena, "
+                "de 1 a 5; el nombre de cada una lo fija el proyecto en "
+                "FieldTitle1..FieldTitle4."
+            ),
             "variables_escena": {
                 "Field_SceneType": scene.scene_type,
                 "Field_SceneArcs": scene.scene_arcs,
             },
+            "tipo_escena": self._scene_type_kind(scene.id),
             "linea_temporal": {
                 "day": scene.day,
                 "hour": scene.hour,
@@ -541,6 +887,94 @@ class Yw7Project:
             "letter_count": scene.letter_count,
             "chapter_id": scene.chapter_id,
         }
+
+    def _scene_type_kind(self, scene_id: str) -> str:
+        """Tipo de escena segun yWriter: normal, notes, todo o unused.
+
+        yWriter 7.1.3 codifica el tipo con la pareja <Unused> y
+        <Fields><Field_SceneType>:
+
+        | tipo   | <Unused> | Field_SceneType |
+        |--------|----------|-----------------|
+        | normal | no       | no / 0          |
+        | notes  | si       | 1               |
+        | todo   | si       | 2               |
+        | unused | si       | no / 0          |
+        """
+        el = self._scene_element(scene_id)
+        fields_el = el.find("Fields")
+        code = self._txt(fields_el, "Field_SceneType").strip()
+        if code == "1":
+            return "notes"
+        if code == "2":
+            return "todo"
+        if el.find("Unused") is not None:
+            return "unused"
+        return "normal"
+
+    def _fields_element(self, scene_el, create: bool = False):
+        """Contenedor <Fields> de una escena.
+
+        yWriter guarda las variables de escena (Field_SceneType,
+        Field_SceneArcs) dentro de <Fields>, no como etiquetas sueltas: es
+        donde PyWriter las busca al leer.
+        """
+        fields = scene_el.find("Fields")
+        if fields is None and create:
+            index = self._canonical_index(scene_el, SCENE_TAG_ORDER, "Fields")
+            fields = self._insert(scene_el, "Fields", index=index)
+            fields.tail = self._fields_tail(self._level(fields))
+        return fields
+
+    def _fields_tail(self, level: str) -> str:
+        """Espacio que el archivo deja despues de un bloque <Fields>.
+
+        yWriter separa el bloque <Fields> con una linea en blanco; se copia
+        la convencion del propio archivo.
+        """
+        for el in self.root.iter():
+            if el.tag == "Fields":
+                newlines = max((el.tail or "").count("\n"), 1)
+                return "\n" * newlines + level
+        return "\n" + level
+
+    def _set_field(self, scene_el, name: str, value: str | None):
+        """Escribe (o borra) una variable dentro de <Fields>."""
+        if value is None:
+            fields = scene_el.find("Fields")
+            if fields is None:
+                return None
+            child = fields.find(name)
+            if child is None:
+                return None
+            self._remove(fields, child)
+            return None
+        fields = self._fields_element(scene_el, create=True)
+        child = fields.find(name)
+        if child is None:
+            child = self._insert(fields, name)
+        child.text = str(value)
+        return child
+
+    def _set_scene_type(self, scene_el, kind: str) -> None:
+        """Escribe el tipo de escena con la codificacion de yWriter."""
+        if kind not in SCENE_TYPE_CODES:
+            raise Yw7Error(
+                f"Tipo de escena desconocido: {kind!r}. "
+                "Valores: " + ", ".join(sorted(SCENE_TYPE_CODES))
+            )
+        code = SCENE_TYPE_CODES[kind]
+        unused = scene_el.find("Unused")
+        if kind == "normal":
+            if unused is not None:
+                self._remove(scene_el, unused)
+            self._set_field(scene_el, "Field_SceneType", None)
+            return
+        if unused is None:
+            index = self._canonical_index(scene_el, SCENE_TAG_ORDER, "Unused")
+            unused = self._insert(scene_el, "Unused", index=index)
+        unused.text = "-1"
+        self._set_field(scene_el, "Field_SceneType", code)
 
     def set_scene_metadata(
         self,
@@ -562,7 +996,7 @@ class Yw7Project:
         def write(tag: str, value: str | None, cdata: bool = False) -> None:
             if value is None:
                 return
-            self._set_text(el, tag, value, cdata=cdata)
+            self._set_text(el, tag, value, cdata=cdata, order=SCENE_TAG_ORDER)
             changed.append(tag)
 
         write("Goal", goal, cdata=True)
@@ -571,13 +1005,22 @@ class Yw7Project:
         if tags is not None:
             cleaned = [t.strip() for t in tags if t and t.strip()]
             write("Tags", ";".join(cleaned), cdata=True)
-        write("Status", status)
+        if status is not None:
+            code = scene_status_code(status)
+            self._set_text(el, "Status", str(code), order=SCENE_TAG_ORDER)
+            changed.append("Status")
 
         for key, value in (campos_libres or {}).items():
             tag = key if key.startswith("Field") else f"Field{key}"
             if tag not in {f"Field{i}" for i in range(1, 5)}:
                 raise Yw7Error(f"Campo libre desconocido: {key} (usa Field1..Field4)")
-            write(tag, str(value))
+            rating = str(value).strip()
+            if not rating.isdigit() or not 1 <= int(rating) <= 5:
+                raise Yw7Error(
+                    f"Valoracion invalida en {tag}: {value!r}. "
+                    "Field1..Field4 son valoraciones de 1 a 5."
+                )
+            write(tag, rating)
 
         for key, value in (variables_escena or {}).items():
             if key not in ("Field_SceneType", "Field_SceneArcs"):
@@ -585,7 +1028,15 @@ class Yw7Project:
                     f"Variable de escena desconocida: {key} "
                     "(usa Field_SceneType o Field_SceneArcs)"
                 )
-            write(key, str(value))
+            if key == "Field_SceneType":
+                kind = {"1": "notes", "2": "todo", "0": "unused"}.get(
+                    str(value).strip(), "normal"
+                )
+                self._set_scene_type(el, kind)
+                changed.append("Field_SceneType")
+            else:
+                self._set_field(el, key, str(value))
+                changed.append(key)
 
         timeline_tags = {
             "day": "Day",
@@ -939,22 +1390,27 @@ class Yw7Project:
         el = self._scene_element(scene_id)
         changed = []
         if title is not None:
-            self._set_text(el, "Title", title)
+            self._set_text(el, "Title", title, cdata=True, order=SCENE_TAG_ORDER)
             changed.append("title")
         if desc is not None:
-            self._set_text(el, "Desc", desc, cdata=True)
+            self._set_text(el, "Desc", desc, cdata=True, order=SCENE_TAG_ORDER)
             changed.append("desc")
         if notes is not None:
-            self._set_text(el, "Notes", notes, cdata=True)
+            self._set_text(el, "Notes", notes, cdata=True, order=SCENE_TAG_ORDER)
             changed.append("notes")
         if content is not None:
-            self._set_text(el, "SceneContent", content, cdata=True)
+            self._set_text(
+                el, "SceneContent", content, cdata=True, order=SCENE_TAG_ORDER
+            )
             changed.append("content")
+            self._set_text(el, "WordCount", str(count_words(content)))
+            self._set_text(el, "LetterCount", str(count_letters(content)))
         if status is not None:
-            self._set_text(el, "Status", status)
+            code = scene_status_code(status)
+            self._set_text(el, "Status", str(code), order=SCENE_TAG_ORDER)
             changed.append("status")
         if chapter_id is not None:
-            self._set_text(el, "BelongsToChID", str(chapter_id))
+            self._move_scene_to_chapter(scene_id, str(chapter_id))
             changed.append("chapter_id")
         return {"scene_id": str(scene_id), "changed": changed}
 
@@ -980,6 +1436,108 @@ class Yw7Project:
                 ids.append(int(raw))
         return str(max(ids) + 1 if ids else 1)
 
+    def _uses_tag(self, tag: str) -> bool:
+        """True si alguna escena del proyecto usa esa etiqueta."""
+        section = self._section("SCENES")
+        if section is None:
+            return False
+        for el in section.findall("SCENE"):
+            if el.find(tag) is not None:
+                return True
+        return False
+
+    def _chapter_element(self, chapter_id: str):
+        section = self._section("CHAPTERS")
+        if section is None:
+            raise Yw7Error("El proyecto no tiene seccion CHAPTERS.")
+        for el in section.findall("CHAPTER"):
+            if self._txt(el, "ID") == str(chapter_id):
+                return el
+        raise Yw7Error(f"No existe el capitulo ID={chapter_id}")
+
+    def _chapter_scene_box(self, chapter_el, create: bool = False):
+        """Caja <Scenes> de un capitulo (la lista de <ScID>)."""
+        box = chapter_el.find("Scenes")
+        if box is None and create:
+            index = self._canonical_index(chapter_el, CHAPTER_TAG_ORDER, "Scenes")
+            box = self._insert(chapter_el, "Scenes", index=index)
+        return box
+
+    def _find_scid(self, box, scene_id: str):
+        for scid in box.findall("ScID"):
+            if (scid.text or "").strip() == str(scene_id):
+                return scid
+        return None
+
+    def _add_scene_to_chapter(
+        self, chapter_el, scene_id: str, after_scene_id: str | None = None
+    ) -> None:
+        """Anade la escena al final (o tras otra) de la lista del capitulo."""
+        box = self._chapter_scene_box(chapter_el, create=True)
+        if after_scene_id:
+            anchor = self._find_scid(box, str(after_scene_id))
+            if anchor is None:
+                raise Yw7Error(
+                    f"La escena ID={after_scene_id} no esta en el capitulo; "
+                    "no se puede colocar la escena nueva despues de ella."
+                )
+            sep, close = self._sep_close(box, "ScID")
+            scid = etree.Element("ScID")
+            scid.text = str(scene_id)
+            anchor.addnext(scid)
+            anchor.tail = sep
+            following = scid.getnext()
+            scid.tail = close if following is None else sep
+        else:
+            scid = self._insert(box, "ScID")
+            scid.text = str(scene_id)
+
+    def _remove_scene_from_chapter(self, chapter_el, scene_id: str) -> bool:
+        box = self._chapter_scene_box(chapter_el)
+        if box is None:
+            return False
+        scid = self._find_scid(box, str(scene_id))
+        if scid is None:
+            return False
+        self._remove(box, scid)
+        return True
+
+    def _move_scene_to_chapter(self, scene_id: str, chapter_id: str) -> None:
+        """Cambia de capitulo una escena (mueve su <ScID>)."""
+        target = self._chapter_element(chapter_id)
+        current = self.scene_chapter(scene_id)
+        if current and current != chapter_id:
+            self._remove_scene_from_chapter(self._chapter_element(current), scene_id)
+        if current != chapter_id:
+            self._add_scene_to_chapter(target, scene_id)
+        el = self._scene_element(scene_id)
+        if self._uses_tag("BelongsToChID"):
+            self._set_text(el, "BelongsToChID", chapter_id, order=SCENE_TAG_ORDER)
+
+    def _resolve_chapter(self, chapter_id: str | None, after_scene_id: str | None):
+        """Capitulo donde crear una escena y su identificador."""
+        if chapter_id:
+            return self._chapter_element(chapter_id), str(chapter_id)
+        if after_scene_id:
+            owner = self.scene_chapter(str(after_scene_id))
+            if not owner:
+                raise Yw7Error(
+                    f"La escena ID={after_scene_id} no pertenece a ningun capitulo; "
+                    "indica chapter_id para saber donde crear la escena nueva."
+                )
+            return self._chapter_element(owner), owner
+        chapters = self.chapters()
+        if len(chapters) == 1:
+            return self._chapter_element(chapters[0].id), chapters[0].id
+        if not chapters:
+            raise Yw7Error(
+                "El proyecto no tiene capitulos; crea uno antes de anadir escenas."
+            )
+        raise Yw7Error(
+            "El proyecto tiene varios capitulos: indica chapter_id "
+            "(o after_scene_id) para decidir donde crear la escena."
+        )
+
     def create_scene(
         self,
         title: str,
@@ -989,52 +1547,132 @@ class Yw7Project:
         status: str = "",
         after_scene_id: str | None = None,
     ) -> dict:
+        """Crea una escena nueva y la registra en el capitulo que le toca.
+
+        La escena se escribe con las etiquetas que yWriter espera (id, titulo,
+        estado como numero, contadores y cajas de personajes, localizaciones e
+        items) y con la misma convencion de sangrias que el archivo. No se
+        copian las etiquetas de otra escena: una escena nueva no hereda el
+        estado ni las notas de otra.
+        """
         section = self._section("SCENES")
         if section is None:
             raise Yw7Error("El proyecto no tiene seccion SCENES.")
-        existing = section.findall("SCENE")
-        reference = existing[0] if existing else None
+        chapter_el, owner = self._resolve_chapter(chapter_id, after_scene_id)
         new_id = self._next_id("SCENES", "SCENE")
-        el = self._append_element(section, "SCENE", reference=reference)
-        self._set_text(el, "ID", new_id)
-        self._set_text(el, "Title", title)
+        el = self._insert(section, "SCENE")
+        self._set_text(el, "ID", new_id, order=SCENE_TAG_ORDER)
+        self._set_text(el, "Title", title, cdata=True, order=SCENE_TAG_ORDER)
         if desc:
-            self._set_text(el, "Desc", desc, cdata=True)
-        if chapter_id:
-            self._set_text(el, "BelongsToChID", str(chapter_id))
-        if status:
-            self._set_text(el, "Status", status)
-        self._set_text(el, "WordCount", "0")
-        self._set_text(el, "LetterCount", "0")
-        if content:
-            self._set_text(el, "SceneContent", content, cdata=True)
-        if after_scene_id:
-            self.move_scene(new_id, after_scene_id)
-        return {"scene_id": new_id, "title": title}
+            self._set_text(el, "Desc", desc, cdata=True, order=SCENE_TAG_ORDER)
+        if self._uses_tag("BelongsToChID"):
+            self._set_text(el, "BelongsToChID", owner, order=SCENE_TAG_ORDER)
+        if self._uses_tag("Field1"):
+            for i in range(1, 5):
+                self._set_text(el, f"Field{i}", "1", order=SCENE_TAG_ORDER)
+        code = scene_status_code(status) if status else DEFAULT_SCENE_STATUS
+        self._set_text(el, "Status", str(code), order=SCENE_TAG_ORDER)
+        self._set_text(el, "WordCount", str(count_words(content)))
+        self._set_text(el, "LetterCount", str(count_letters(content)))
+        for box_tag in ("Characters", "Locations", "Items"):
+            index = self._canonical_index(el, SCENE_TAG_ORDER, box_tag)
+            box = self._insert(el, box_tag, index=index)
+            box.text = "\n" + self._level(box)
+        self._set_text(el, "SceneContent", content, cdata=True, order=SCENE_TAG_ORDER)
+        self._add_scene_to_chapter(chapter_el, new_id, after_scene_id)
+        return {"scene_id": new_id, "title": title, "chapter_id": owner}
 
     def move_scene(self, scene_id: str, after_scene_id: str) -> dict:
-        """Reordena una escena: la coloca justo despues de otra."""
-        section = self._section("SCENES")
-        el = self._scene_element(scene_id)
-        anchor = self._scene_element(after_scene_id)
-        if el is anchor:
+        """Reordena una escena dentro de su capitulo.
+
+        El orden de las escenas es el de las listas <ScID> de cada capitulo
+        (es el orden con el que yWriter y PyWriter montan el manuscrito); la
+        seccion <SCENES> del archivo es solo el almacen.
+        """
+        scene_id = str(scene_id)
+        after = str(after_scene_id)
+        if scene_id == after:
             raise Yw7Error("No se puede mover una escena tras si misma.")
-        section.remove(el)
-        anchor.addnext(el)
-        return {"scene_id": str(scene_id), "after": str(after_scene_id)}
+        chapter_id = self.scene_chapter(scene_id)
+        if not chapter_id:
+            raise Yw7Error(
+                f"La escena ID={scene_id} no pertenece a ningun capitulo "
+                "(no esta en ninguna lista <ScID>)."
+            )
+        anchor_chapter = self.scene_chapter(after)
+        if not anchor_chapter:
+            raise Yw7Error(
+                f"La escena ID={after} no pertenece a ningun capitulo, "
+                "asi que no se puede usar como referencia."
+            )
+        if anchor_chapter != chapter_id:
+            raise Yw7Error(
+                f"La escena ID={scene_id} esta en el capitulo {chapter_id} y "
+                f"la escena ID={after} en el {anchor_chapter}: no se puede "
+                "reordenar dentro de capitulos distintos."
+            )
+        box = self._chapter_scene_box(self._chapter_element(chapter_id))
+        scid = self._find_scid(box, scene_id)
+        anchor = self._find_scid(box, after)
+        if scid is None or anchor is None:
+            raise Yw7Error(
+                f"No se puede reordenar: la escena ID={scene_id} no esta en la "
+                f"lista <ScID> del capitulo {chapter_id}."
+            )
+        sep, close = self._sep_close(box, "ScID")
+        box.remove(scid)
+        anchor.addnext(scid)
+        anchor.tail = sep
+        following = scid.getnext()
+        scid.tail = close if following is None else sep
+        last = _element_children(box)[-1]
+        if last.tail != close:
+            last.tail = close
+        return {
+            "scene_id": scene_id,
+            "after": after,
+            "chapter_id": chapter_id,
+        }
 
     def delete_scene(self, scene_id: str) -> dict:
         section = self._section("SCENES")
         el = self._scene_element(scene_id)
         section.remove(el)
-        for chapter in self._section("CHAPTERS").findall("CHAPTER"):
-            scenes = chapter.find("Scenes")
-            if scenes is None:
-                continue
-            for scid in scenes.findall("ScID"):
-                if (scid.text or "") == str(scene_id):
-                    scenes.remove(scid)
+        chapters = self._section("CHAPTERS")
+        if chapters is not None:
+            for chapter in chapters.findall("CHAPTER"):
+                scenes = chapter.find("Scenes")
+                if scenes is None:
+                    continue
+                for scid in scenes.findall("ScID"):
+                    if (scid.text or "").strip() == str(scene_id):
+                        self._remove(scenes, scid)
         return {"scene_id": str(scene_id), "deleted": True}
+
+    def create_chapter(self, title: str, desc: str = "") -> dict:
+        """Crea un capitulo nuevo (vacio) al final de la seccion CHAPTERS.
+
+        El capitulo se escribe con la forma que usa yWriter 7: ID, Title,
+        SortOrder, Type y ChapterType (0 = capitulo normal), y su lista
+        <Scenes> vacia, lista para ir anclando escenas con su <ScID>.
+        """
+        section = self._section("CHAPTERS")
+        if section is None:
+            raise Yw7Error("El proyecto no tiene seccion CHAPTERS.")
+        chapter_id = self._next_id("CHAPTERS", "CHAPTER")
+        chapter = self._insert(section, "CHAPTER")
+        self._set_text(chapter, "ID", chapter_id, order=CHAPTER_TAG_ORDER)
+        self._set_text(chapter, "Title", title, cdata=True, order=CHAPTER_TAG_ORDER)
+        if desc:
+            self._set_text(chapter, "Desc", desc, cdata=True, order=CHAPTER_TAG_ORDER)
+        sort_order = len(section.findall("CHAPTER"))
+        self._set_text(chapter, "SortOrder", str(sort_order), order=CHAPTER_TAG_ORDER)
+        self._set_text(chapter, "Type", "0", order=CHAPTER_TAG_ORDER)
+        self._set_text(chapter, "ChapterType", "0", order=CHAPTER_TAG_ORDER)
+        box = self._chapter_scene_box(chapter, create=True)
+        if not box.findall("ScID"):
+            box.text = self._sep_for_level(self._level(box))
+        return {"chapter_id": chapter_id, "title": title}
 
     def update_chapter(
         self,
@@ -1071,36 +1709,21 @@ class Yw7Project:
         el = self._scene_element(scene_id)
         box = el.find("Characters")
         if box is None:
-            box = self._append_element(el, "Characters")
+            index = self._canonical_index(el, SCENE_TAG_ORDER, "Characters")
+            box = self._insert(el, "Characters", index=index)
         ids: list[str] = []
         for cid in character_ids:
             cid = str(cid).strip()
             if cid and cid not in ids:
                 ids.append(cid)
         for child in list(box):
-            box.remove(child)
-        level = ""
-        for child in el:
-            if not isinstance(child.tag, str):
-                continue
-            indent = _line_indent(child.tail)
-            if indent:
-                level = indent
-                break
-        if not level:
-            level = _line_indent(el.tail) + self._indent_unit(el)
-        unit = self._indent_unit(el)
-        inner = level + unit
+            self._remove(box, child)
+        if not ids:
+            box.text = "\n" + self._level(box)
+            return {"scene_id": str(scene_id), "character_ids": ids}
         for cid in ids:
-            node = etree.SubElement(box, "CharID")
+            node = self._insert(box, "CharID")
             node.text = cid
-            node.tail = "\n" + inner
-        if ids:
-            box[-1].tail = "\n" + level
-            box.text = "\n" + inner
-        else:
-            box.text = "\n" + level
-        box.tail = "\n" + level
         return {"scene_id": str(scene_id), "character_ids": ids}
 
     # ------------------------------------------------------------ serializado

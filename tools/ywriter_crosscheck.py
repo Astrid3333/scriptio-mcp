@@ -17,6 +17,7 @@ Uso:
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "mcp" / "ywriter-mcp"))
+sys.path.insert(0, str(REPO / "mcp"))
 
 CACHE = Path(
     os.environ.get("SCRIPTIO_CACHE", "~/.cache/scriptio-crosscheck")
@@ -100,14 +102,60 @@ for path in sys.argv[2:]:
                 for cid, crt in novel.characters.items()
             },
             "locations": {
-                str(lid): {"title": loc.title, "desc": loc.desc}
-                for lid, loc in novel.locations.items()
+                str(cid): {"title": loc.title, "desc": loc.desc}
+                for cid, loc in novel.locations.items()
             },
         }
     except Exception as exc:
         out[path] = {"error": "%s: %s" % (type(exc).__name__, exc)}
 print(json.dumps(out))
 """
+
+# Lectura de los campos concretos que escribimos, con el orden de las
+# escenas intacto: sirve para comprobar que lo que escribimos se lee igual.
+WRITE_REFERENCE_SCRIPT = """
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+from pywriter.model.novel import Novel
+from pywriter.yw.yw7_file import Yw7File
+
+out = {}
+for path in sys.argv[2:]:
+    try:
+        handle = Yw7File(path)
+        handle.novel = Novel()
+        handle.read()
+        novel = handle.novel
+        out[path] = {
+            "scenes": {
+                str(sid): {
+                    "title": scn.title,
+                    "status": scn.status,
+                    "goal": scn.goal,
+                    "conflict": scn.conflict,
+                    "outcome": scn.outcome,
+                    "tags": sorted(scn.tags or []),
+                    "field1": scn.field1,
+                    "field2": scn.field2,
+                    "content": scn.sceneContent,
+                    "scnArcs": scn.scnArcs,
+                    "scType": scn.scType,
+                }
+                for sid, scn in novel.scenes.items()
+            },
+            "chapters": {
+                str(cid): {"title": chp.title, "scenes": list(chp.srtScenes)}
+                for cid, chp in novel.chapters.items()
+            },
+        }
+    except Exception as exc:
+        out[path] = {"error": "%s: %s" % (type(exc).__name__, exc)}
+print(json.dumps(out))
+"""
+
 
 
 def pywriter_reference(paths: list[Path]) -> dict | None:
@@ -139,7 +187,30 @@ def pywriter_reference(paths: list[Path]) -> dict | None:
         print("AVISO: el lector de PyWriter fallo:")
         print(proc.stderr[-2000:])
         return None
-    return __import__("json").loads(proc.stdout)
+    return json.loads(proc.stdout)
+
+
+def pywriter_write_reference(paths: list[Path]) -> dict | None:
+    """Relee con PyWriter los campos concretos que escribimos."""
+    src = PYWRITER_SRC / "src"
+    if not src.is_dir():
+        return None
+    proc = subprocess.run(
+        [
+            PYWRITER_PYTHON,
+            "-c",
+            WRITE_REFERENCE_SCRIPT,
+            str(src),
+            *[str(p) for p in paths],
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        print("AVISO: el lector de PyWriter fallo:")
+        print(proc.stderr[-2000:])
+        return None
+    return json.loads(proc.stdout)
 
 
 def _normalize(value):
@@ -151,6 +222,204 @@ def _normalize(value):
     if value is None:
         return ""
     return value
+
+
+WRITE_SCENE_TITLE = "Escena creada por la verificacion de escritura"
+WRITE_GOAL = "Objetivo de prueba"
+WRITE_CONFLICT = "Conflicto de prueba"
+WRITE_OUTCOME = "Desenlace de prueba"
+WRITE_ARCS = "Arco de prueba"
+WRITE_CHAPTER_TITLE = "Capitulo creado por la verificacion"
+
+
+def project_template(project) -> dict:
+    """Aplica la plantilla de tres actos al proyecto abierto.
+
+    Se comprueba con PyWriter que los capitulos, las escenas y sus
+    metadatos narrativos quedan como yWriter espera leerlos.
+    """
+    from scriptio import templates as templates_lib
+
+    tpl = templates_lib.get_template("tres_actos")
+    chapters = []
+    scenes = []
+    for chapter in tpl.chapters:
+        created = project.create_chapter(chapter.title, chapter.desc)
+        chapters.append((created["chapter_id"], chapter.title))
+        for scene in chapter.scenes:
+            result = project.create_scene(
+                scene.title, content="", chapter_id=created["chapter_id"]
+            )
+            project.set_scene_metadata(
+                result["scene_id"],
+                goal=scene.goal,
+                conflict=scene.conflict,
+                outcome=scene.outcome,
+            )
+            scenes.append((result["scene_id"], scene.title, scene.goal))
+    return {"chapters": chapters, "scenes": scenes}
+
+
+def write_verification(path: Path, source) -> tuple[int, list[str]]:
+    """Escribe con nuestro editor y comprueba que PyWriter lee lo escrito.
+
+    Es la comprobacion que faltaba: hasta ahora solo se comparaba la
+    lectura. Si escribimos un estado donde yWriter espera un numero, o una
+    escena que no entra en la lista del capitulo, PyWriter (y yWriter)
+    fallan al abrir el archivo; aqui se detecta antes.
+    """
+    import shutil
+    import tempfile
+
+    from yw7 import Yw7Project
+
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / path.name
+        shutil.copyfile(path, copy)
+        try:
+            project = Yw7Project.load(copy)
+            scenes = project.scenes()
+            if not scenes:
+                return 0, [f"{path.name}: no hay escenas donde probar la escritura"]
+            first = scenes[0]
+            chapter_id = first.chapter_id
+            if not chapter_id:
+                chapters = project.chapters()
+                if not chapters:
+                    return 0, [f"{path.name}: no hay capitulos donde probar"]
+                chapter_id = chapters[0].id
+
+            project.update_scene(first.id, status="2nd edit")
+            project.set_scene_metadata(
+                first.id,
+                goal=WRITE_GOAL,
+                conflict=WRITE_CONFLICT,
+                outcome=WRITE_OUTCOME,
+                tags=["Verificacion", "Escritura"],
+                campos_libres={"Field1": "3"},
+                variables_escena={"Field_SceneArcs": WRITE_ARCS},
+            )
+            created = project.create_scene(
+                WRITE_SCENE_TITLE,
+                content="Texto de la escena de prueba.",
+                chapter_id=chapter_id,
+            )
+            new_id = created["scene_id"]
+            project.move_scene(new_id, first.id)
+
+            new_chapter = project.create_chapter(WRITE_CHAPTER_TITLE)
+            chapter_scene = project.create_scene(
+                "Escena del capitulo nuevo",
+                content="Texto.",
+                chapter_id=new_chapter["chapter_id"],
+            )
+            template = project_template(project)
+            copy.write_bytes(project.to_bytes())
+        except Exception as exc:
+            return 1, [
+                f"{path.name}: la escritura fallo ({type(exc).__name__}: {exc})"
+            ]
+
+        ref = source([copy])
+        expected = ref.get(str(copy)) if ref else None
+        if not expected:
+            return 1, [f"{path.name}: PyWriter no pudo releer el archivo editado"]
+        if "error" in expected:
+            return 1, [
+                f"{path.name}: PyWriter no pudo leer el archivo editado: "
+                f"{expected['error']}"
+            ]
+        scenes_ref = expected["scenes"]
+        if first.id not in scenes_ref:
+            return 1, [f"{path.name}: la escena editada ya no esta en el archivo"]
+        edited = scenes_ref[first.id]
+        if edited.get("status") != 4:
+            problems.append(
+                f"{path.name}: el estado se leyo como {edited.get('status')!r}, "
+                "se esperaba 4 (2nd Edit)"
+            )
+        if edited.get("goal") != WRITE_GOAL:
+            problems.append(f"{path.name}: el objetivo no se leyo bien")
+        if edited.get("conflict") != WRITE_CONFLICT:
+            problems.append(f"{path.name}: el conflicto no se leyo bien")
+        if edited.get("outcome") != WRITE_OUTCOME:
+            problems.append(f"{path.name}: el desenlace no se leyo bien")
+        if sorted(edited.get("tags") or []) != ["Escritura", "Verificacion"]:
+            problems.append(f"{path.name}: las etiquetas no se leyeron bien")
+        if str(edited.get("field1")) != "3":
+            problems.append(
+                f"{path.name}: la valoracion Field1 se leyo como "
+                f"{edited.get('field1')!r}, se esperaba '3'"
+            )
+        if edited.get("scnArcs") != WRITE_ARCS:
+            problems.append(
+                f"{path.name}: la variable Field_SceneArcs no se leyo bien "
+                f"({edited.get('scnArcs')!r})"
+            )
+        if new_id not in scenes_ref:
+            problems.append(f"{path.name}: la escena nueva no esta en el archivo")
+        else:
+            if scenes_ref[new_id].get("title") != WRITE_SCENE_TITLE:
+                problems.append(f"{path.name}: el titulo de la escena nueva no se leyo")
+            order = expected["chapters"].get(chapter_id, {}).get("scenes", [])
+            if new_id not in order:
+                problems.append(
+                    f"{path.name}: la escena nueva no esta en la lista del "
+                    f"capitulo {chapter_id}"
+                )
+            elif first.id in order and order.index(new_id) != order.index(first.id) + 1:
+                problems.append(
+                    f"{path.name}: la escena nueva no quedo justo despues de la "
+                    "escena de referencia"
+                )
+        new_chapter_ref = expected["chapters"].get(new_chapter["chapter_id"])
+        if not new_chapter_ref:
+            problems.append(f"{path.name}: el capitulo nuevo no esta en el archivo")
+        else:
+            if new_chapter_ref.get("title") != WRITE_CHAPTER_TITLE:
+                problems.append(
+                    f"{path.name}: el titulo del capitulo nuevo se leyo como "
+                    f"{new_chapter_ref.get('title')!r}"
+                )
+            if chapter_scene["scene_id"] not in new_chapter_ref.get("scenes", []):
+                problems.append(
+                    f"{path.name}: la escena del capitulo nuevo no esta en su "
+                    "lista <ScID>"
+                )
+        if template:
+            for chapter_id, chapter_title in template["chapters"]:
+                chapter_ref = expected["chapters"].get(chapter_id)
+                if not chapter_ref:
+                    problems.append(
+                        f"{path.name}: el capitulo de la plantilla no esta en el "
+                        "archivo"
+                    )
+                    continue
+                if chapter_ref.get("title") != chapter_title:
+                    problems.append(
+                        f"{path.name}: el titulo del capitulo de la plantilla se "
+                        f"leyo como {chapter_ref.get('title')!r}"
+                    )
+                for scene_id, scene_title, goal in template["scenes"]:
+                    if scene_id not in scenes_ref:
+                        problems.append(
+                            f"{path.name}: la escena de la plantilla no esta en "
+                            "el archivo"
+                        )
+                        continue
+                    scene_ref = scenes_ref[scene_id]
+                    if scene_ref.get("title") != scene_title:
+                        problems.append(
+                            f"{path.name}: el titulo de la escena de la plantilla "
+                            f"se leyo como {scene_ref.get('title')!r}"
+                        )
+                    if scene_ref.get("goal") != goal:
+                        problems.append(
+                            f"{path.name}: el objetivo de la escena de la "
+                            "plantilla no se leyo bien"
+                        )
+    return len(problems), problems
 
 
 def main() -> int:
@@ -264,6 +533,29 @@ def main() -> int:
         print(
             f"     el reparto por {len(ours)} personajes coincide con PyWriter"
         )
+    # Verificacion de escritura: lo que escribimos tiene que volver a leerse
+    # igual (y sin que PyWriter se caiga al abrir el archivo).
+    write_ref = pywriter_write_reference([])
+    if write_ref is None:
+        if strict:
+            print(
+                "ERR: no se pudo ejecutar la verificacion de escritura contra "
+                "PyWriter."
+            )
+            failures += 1
+    else:
+        for path in targets:
+            count, problems = write_verification(path, pywriter_write_reference)
+            if count:
+                failures += count
+                for problem in problems:
+                    print(f"ERR {problem}")
+            else:
+                print(
+                    f"OK  {path.name}: las escrituras (estado, metadatos, "
+                    "valoracion, variables, escena nueva y orden) se releen "
+                    "bien con PyWriter"
+                )
     return 1 if failures else 0
 
 

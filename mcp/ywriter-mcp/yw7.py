@@ -1699,6 +1699,48 @@ class Yw7Project:
             changed.append("desc")
         return {"chapter_id": str(chapter_id), "changed": changed}
 
+    def apply_template(self, template: str = "tres_actos") -> dict:
+        """Crea un capitulo por acto y una escena por beat de la plantilla.
+
+        La plantilla se anade al final: no borra ni modifica lo que ya hay.
+        Es la misma operacion que ofrece el MCP, para que la interfaz web y
+        las herramientas den exactamente el mismo resultado.
+        """
+        from scriptio import templates as templates_lib
+
+        try:
+            tpl = templates_lib.get_template(template)
+        except ValueError as exc:
+            raise Yw7Error(str(exc)) from exc
+        created_chapters: list[str] = []
+        created_scenes: list[str] = []
+        for chapter in tpl.chapters:
+            chapter_result = self.create_chapter(chapter.title, chapter.desc)
+            chapter_id = chapter_result["chapter_id"]
+            created_chapters.append(chapter_id)
+            for scene in chapter.scenes:
+                result = self.create_scene(
+                    scene.title,
+                    content="",
+                    chapter_id=chapter_id,
+                )
+                scene_id = result["scene_id"]
+                created_scenes.append(scene_id)
+                if scene.goal or scene.conflict or scene.outcome:
+                    self.set_scene_metadata(
+                        scene_id,
+                        goal=scene.goal or None,
+                        conflict=scene.conflict or None,
+                        outcome=scene.outcome or None,
+                    )
+        return {
+            "template": tpl.name,
+            "chapters": created_chapters,
+            "scenes": created_scenes,
+            "chapter_count": len(created_chapters),
+            "scene_count": len(created_scenes),
+        }
+
     def set_scene_characters(self, scene_id: str, character_ids: list[str]) -> dict:
         """Sustituye la lista de personajes de una escena.
 

@@ -6,6 +6,11 @@ Dos servidores MCP propios (FastMCP, stdio) que leen y editan guiones
 - **`mcp/ywriter-mcp/`** — proyectos yWriter 7 (`.yw7`).
 - **`mcp/trelby-mcp/`** — guiones Trelby (`.trelby`).
 - **`mcp/scriptio/safety.py`** — capa de seguridad compartida por ambos.
+- **`mcp/scriptio/web.py`** — interfaz web local para los mismos guiones.
+
+Además de los dos servidores MCP hay una **interfaz web local** (sin
+dependencias nuevas, con la biblioteca estándar) que ofrece las mismas
+lecturas y escrituras desde el navegador.
 
 El punto de partida es que un MCP de guion no debe *escribir* en el archivo de
 la aplicación: por eso toda escritura pasa por precondiciones → respaldo →
@@ -42,6 +47,25 @@ En Claude Desktop / OpenCode / cualquier cliente que hable MCP por stdio:
 `run_server.sh` fija `PYTHONPATH` a `$PWD:$PWD/..` (para que `scriptio` se
 importe) y admite `YWRITER_MCP_PYTHON` / `TRELBY_MCP_PYTHON` para elegir
 intérprete.
+
+## Interfaz web local
+
+```bash
+./mcp/scriptio/run_web.sh --dir ~/guiones --port 8765
+```
+
+Abre <http://127.0.0.1:8765/>: lista los guiones del directorio, muestra el
+índice de escenas por capítulos, permite editar el texto, el estado, el
+objetivo, el conflicto, el desenlace, las etiquetas y las valoraciones de
+cada escena (en `.yw7`), crear escenas, aplicar plantillas de estructura y
+consultar el historial de cambios.
+
+No es una vista de solo lectura: **escribe con la misma capa de seguridad que
+el MCP** (`mcp/scriptio/commit.py`), de modo que respeta las precondiciones,
+guarda el respaldo fechado y anota el historial. Por defecto escucha solo en
+`127.0.0.1`; con `--token` las peticiones deben enviar la cabecera
+`X-Scriptio-Token`, y las peticiones con un origen distinto al del servidor se
+rechazan.
 
 ## Herramientas
 
@@ -124,7 +148,9 @@ rechaza la llamada antes de llegar al handler.
 
 ## Seguridad de escritura
 
-Toda escritura pasa por `_commit()` en `mcp/scriptio/safety.py`:
+Toda escritura pasa por `commit_bytes()` en `mcp/scriptio/commit.py`, que es
+la implementación compartida por los dos servidores MCP y por la interfaz web
+(ciclo: precondiciones → respaldo → escritura atómica → historial).
 
 1. `resolve_script()` exige que el archivo exista y tenga la extensión esperada
    (`.yw7` o `.trelby`; no se acepta `.yw5`).
@@ -198,7 +224,7 @@ siempre: es la red de seguridad real.
 
 ## Verificación
 
-### Tests (174, sin depender de red)
+### Tests (193, sin depender de red)
 
 Cada suite lleva su propio fixture en `tests/fixtures/`:
 
@@ -232,6 +258,13 @@ PyWriter y de Trelby 2.4.16.2, más un venv con `lxml` y `reportlab`):
 
 Con `--strict`, si la referencia no está disponible el script **falla** en vez
 de omitirse en silencio.
+
+### Interfaz web
+
+Los tests de `mcp/scriptio/tests/test_web.py` arrancan el servidor HTTP real
+en un puerto efímero y comprueban la página, la API, la escritura (respaldo,
+historial y archivo legible), el rechazo de un guion recién modificado y el
+rechazo de peticiones de otro origen.
 
 ### Sonda MCP
 

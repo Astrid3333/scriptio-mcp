@@ -99,6 +99,49 @@ class TemplateTests(unittest.TestCase):
         with self.assertRaises(Exception):
             server.tr_apply_template(str(self.path), "inventada", author="test")
 
+class PreconditionTests(unittest.TestCase):
+    """La escritura se rechaza si el guion se acaba de tocar.
+
+    Antes el servidor comprobaba las precondiciones pero ignoraba el
+    resultado, de modo que escribia igual sobre un guion que la aplicacion
+    podia tener abierto. Ahora la comprobacion se comparte con el resto de
+    las herramientas (`scriptio.commit`).
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.path = self.root / "minimal.trelby"
+        shutil.copy2(FIXTURE, self.path)
+        self._old_history = server.history.HISTORY_ROOT
+        self._old_backup = safety.BACKUP_ROOT
+        server.history.HISTORY_ROOT = self.root / "historial"
+        safety.BACKUP_ROOT = self.root / "respaldos"
+
+    def tearDown(self):
+        server.history.HISTORY_ROOT = self._old_history
+        safety.BACKUP_ROOT = self._old_backup
+        self.tmp.cleanup()
+
+    def test_write_is_refused_when_the_file_was_touched_just_now(self):
+        now = time.time()
+        os.utime(self.path, (now, now))
+        before = self.path.read_bytes()
+        with self.assertRaises(safety.ScriptSafetyError):
+            server.tr_apply_template(str(self.path), "historia_corta", author="test")
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_write_is_refused_when_the_file_has_an_open_handle(self):
+        old = time.time() - 600
+        os.utime(self.path, (old, old))
+        before = self.path.read_bytes()
+        with open(self.path, "rb"):
+            with self.assertRaises(safety.ScriptSafetyError):
+                server.tr_apply_template(
+                    str(self.path), "historia_corta", author="test"
+                )
+        self.assertEqual(self.path.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

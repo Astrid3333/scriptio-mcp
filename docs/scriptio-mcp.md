@@ -95,10 +95,32 @@ Nota de tipos: los clientes MCP serializan a veces los numeros como texto.
 En ywriter, `scene_id` debe enviarse como **string** (`"1"`); con `int` el
 SDK rechaza la llamada antes de llegar al handler.
 
-## Seguridad de escritura (`mcp/scriptio/safety.py`)
+## Interfaz web local (`mcp/scriptio/web.py`)
 
-Toda escritura pasa por `_commit()`: precondiciones → respaldo → escritura
-atomica.
+Un servidor HTTP de la biblioteca estandar que sirve una pagina para leer y
+editar los guiones sin pasar por un cliente MCP:
+
+- `mcp/scriptio/web.py`: servidor, rutas JSON y entrega de los estaticos.
+- `mcp/scriptio/scripts.py`: capa de servicio con un adaptador por formato
+  (`Yw7Script` y `TrelbyAdapter`) que sabe que operaciones admite cada uno y
+  como se identifica una escena en cada formato.
+- `mcp/scriptio/static/`: la pagina (`index.html`, `app.css`, `app.js`).
+
+```bash
+./mcp/scriptio/run_web.sh --dir ~/guiones --port 8765
+```
+
+La escritura pasa por el mismo `scriptio.commit` que los servidores MCP, de
+modo que la interfaz no puede saltarse las precondiciones ni el respaldo. Por
+defecto escucha solo en `127.0.0.1`; las peticiones POST con un `Origin`
+distinto al del servidor se rechazan, y `--token` exige la cabecera
+`X-Scriptio-Token`.
+
+## Seguridad de escritura (`mcp/scriptio/safety.py` y `mcp/scriptio/commit.py`)
+
+Toda escritura pasa por `commit.commit_bytes()`: precondiciones → respaldo →
+escritura atomica → historial. Es la implementacion unica que comparten los
+dos servidores MCP y la interfaz web.
 
 1. `resolve_script()` exige que el archivo exista y tenga la extension
    esperada (`.yw7` o `.trelby`; no se acepta `.yw5`).
@@ -178,8 +200,9 @@ de `/tmp` ni de descargas:
 
 ```bash
 python3 -m unittest discover -s mcp/ywriter-mcp/tests   # 80 tests
-python3 -m unittest discover -s mcp/trelby-mcp/tests    # 65 tests
-python3 -m unittest discover -s mcp/scriptio/tests      # 29 tests
+python3 -m unittest discover -s mcp/trelby-mcp/tests    # 67 tests
+python3 -m unittest discover -s mcp/scriptio/tests      # 46 tests
+python3 -m pytest mcp/scriptio/tests mcp/ywriter-mcp/tests mcp/trelby-mcp/tests -q  # 193
 ```
 
 ### Verificacion cruzada contra las aplicaciones reales
@@ -212,6 +235,13 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
   de las escenas, plantilla) y piden a la aplicacion real que la relea. Sin
   esta comprobacion, una escritura que dejara el archivo ilegible pasaria la
   verificacion de lectura y solo se descubriria al abrir el guion.
+
+### Interfaz web
+
+`mcp/scriptio/tests/test_web.py` arranca el servidor HTTP real en un puerto
+efimero y comprueba la pagina, la API, la escritura (respaldo + historial +
+archivo que el lector del formato sigue entendiendo), el rechazo de un guion
+modificado hace nada y el rechazo de peticiones de otro origen.
 
 ### Sonda MCP
 
@@ -247,3 +277,16 @@ Se autoaprovisionan en `~/.cache/scriptio-crosscheck` (clon de Trelby
 9. `create_scene` copiaba de otra escena etiquetas que no debian copiarse
    (estado, unused, ...) y no recalculaba los contadores de palabras y
    letras con el algoritmo de PyWriter.
+10. Al anadir una etiqueta se usaba el texto del primer hijo como separador:
+    el texto se pegaba al cierre de la etiqueta anterior y el archivo dejaba
+    de ser legible.
+11. El servidor de Trelby comprobaba las precondiciones pero **ignoraba el
+    resultado**: escribia igual sobre un guion que la aplicacion podia tener
+    abierto, aunque su documentacion dijera que la escritura requiere que
+    Trelby este cerrado. Ahora el ciclo de escritura vive en
+    `scriptio.commit`, que si comprueba el resultado, y hay un test que lo
+    demuestra.
+12. La aplicacion de plantilla estaba duplicada en los dos servidores MCP;
+    ahora vive en el formato (`Yw7Project.apply_template` y
+    `TrelbyScript.apply_template`), de modo que la interfaz web y el MCP
+    producen exactamente el mismo resultado.

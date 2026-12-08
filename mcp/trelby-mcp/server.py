@@ -21,13 +21,10 @@ from mcp.server.fastmcp import FastMCP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scriptio import history  # noqa: E402
+from scriptio import commit, history  # noqa: E402
 from scriptio import templates as templates_lib  # noqa: E402
 from scriptio.safety import (  # noqa: E402
     ScriptSafetyError,
-    atomic_write_bytes,
-    check_edit_preconditions,
-    make_backup,
     resolve_script,
 )
 from trelby_compare import compare_scripts  # noqa: E402
@@ -53,31 +50,17 @@ def _load(path: str) -> TrelbyScript:
 
 
 def _commit(script: TrelbyScript, action: str, author: str = "") -> dict:
-    check_edit_preconditions(script.path, APP_NAMES)
-    before = script.path.read_bytes()
-    backup = make_backup(script.path)
-    data = script.to_bytes()
-    atomic_write_bytes(script.path, data)
-    entry = history.append_entry(
-        script.path,
-        action=action,
-        author=history.detect_author(explicit=author),
-        before=before,
-        after=data,
-        backup=str(backup),
-    )
-    return {
-        "ok": True,
-        "path": str(script.path),
-        "backup": str(backup),
-        "history": {
-            "ts": entry["ts"],
-            "author": entry["author"],
-            "action": entry["action"],
-            "added_lines": entry["added_lines"],
-            "removed_lines": entry["removed_lines"],
-        },
-    }
+    """Respaldar y escribir de forma atomica.
+
+    El ciclo completo (precondiciones, respaldo, escritura atomica e
+    historial) vive en `scriptio.commit`, que tambien usa la interfaz web.
+    """
+    try:
+        return commit.commit_bytes(
+            script.path, script.to_bytes(), action, author, APP_NAMES
+        )
+    except commit.CommitError as exc:
+        raise ScriptSafetyError(str(exc)) from exc
 
 
 @mcp.tool()
@@ -335,36 +318,8 @@ def tr_apply_template(
     La plantilla se anade al final del guion: no borra ni modifica lo que ya
     hay.
     """
-    try:
-        tpl = templates_lib.get_template(template)
-    except ValueError as exc:
-        raise TrelbyError(str(exc)) from exc
     script = _load(path)
-    acts: list[int] = []
-    scenes: list[dict] = []
-    for chapter in tpl.chapters:
-        act = script.append_element(
-            len(script.elements) - 1, chapter.title, "act_break", True
-        )
-        acts.append(act["index"])
-        for scene in chapter.scenes:
-            note_lines = []
-            if scene.goal:
-                note_lines.append(f"Objetivo: {scene.goal}")
-            if scene.conflict:
-                note_lines.append(f"Conflicto: {scene.conflict}")
-            if scene.outcome:
-                note_lines.append(f"Desenlace: {scene.outcome}")
-            result = script.insert_scene(
-                None, scene.title, "\n".join(note_lines), "note"
-            )
-            scenes.append(result)
-    result = {
-        "template": tpl.name,
-        "act_breaks": acts,
-        "scenes": scenes,
-        "scene_count": len(scenes),
-    }
+    result = script.apply_template(template)
     result.update(_commit(script, "tr_apply_template", author))
     return result
 

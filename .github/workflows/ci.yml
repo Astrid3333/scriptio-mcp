@@ -86,6 +86,24 @@ jobs:
           print("ywriter-mcp:", data["tools_count"], "tools")
           PY
 
+      - name: Interfaz web local (smoke)
+        run: |
+          cd mcp
+          python3 -m scriptio.web --port 8765 --dir . > web.log 2>&1 &
+          sleep 2
+          python3 - <<'PY'
+          import json
+          import urllib.request
+
+          with urllib.request.urlopen("http://127.0.0.1:8765/") as response:
+              assert response.status == 200, response.status
+              assert b"Scriptio" in response.read()
+          with urllib.request.urlopen("http://127.0.0.1:8765/api/templates") as response:
+              data = json.load(response)
+              assert "tres_actos" in [t["name"] for t in data["templates"]]
+          print("interfaz web OK")
+          PY
+
       - name: Handshake de trelby-mcp (24 tools)
         run: |
           python tools/mcp_probe.py --command "python3 server.py" --cwd mcp/trelby-mcp > probe-trelby.json

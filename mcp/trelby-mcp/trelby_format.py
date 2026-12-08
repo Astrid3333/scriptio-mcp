@@ -953,6 +953,46 @@ class TrelbyScript:
         self._reindex()
         return {"deleted_element_index": element_index}
 
+    def apply_template(self, template: str = "tres_actos") -> dict:
+        """Inserta un salto de acto por capitulo y una escena por beat.
+
+        El encabezado de cada escena lleva el nombre del beat (sustituyelo
+        por el encabezado real) y en una nota debajo quedan el objetivo, el
+        conflicto y el desenlace; las notas no se imprimen. La plantilla se
+        anade al final: no borra ni modifica lo que ya hay.
+        """
+        from scriptio import templates as templates_lib
+
+        try:
+            tpl = templates_lib.get_template(template)
+        except ValueError as exc:
+            raise TrelbyError(str(exc)) from exc
+        act_breaks: list[int] = []
+        scenes: list[dict] = []
+        for chapter in tpl.chapters:
+            act = self.append_element(
+                len(self.elements) - 1, chapter.title, "act_break", True
+            )
+            act_breaks.append(act["index"])
+            for scene in chapter.scenes:
+                note_lines = []
+                if scene.goal:
+                    note_lines.append(f"Objetivo: {scene.goal}")
+                if scene.conflict:
+                    note_lines.append(f"Conflicto: {scene.conflict}")
+                if scene.outcome:
+                    note_lines.append(f"Desenlace: {scene.outcome}")
+                result = self.insert_scene(
+                    None, scene.title, "\n".join(note_lines), "note"
+                )
+                scenes.append(result)
+        return {
+            "template": tpl.name,
+            "act_breaks": act_breaks,
+            "scenes": scenes,
+            "scene_count": len(scenes),
+        }
+
     def _reindex(self) -> None:
         for i, element in enumerate(self.elements):
             element.index = i

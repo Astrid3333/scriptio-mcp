@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scriptio — guiones</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <h1>Scriptio</h1>
+  <div class="bar">
+    <input id="dir" type="text" placeholder="directorio de guiones">
+    <button id="btn-list" type="button">Listar</button>
+    <input id="project" type="text" placeholder="ruta del guion (.yw7 o .trelby)">
+    <button id="btn-open" type="button">Abrir</button>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <h2>Guiones</h2>
+    <ul id="projects" class="list"></ul>
+    <h2>Info</h2>
+    <div id="info" class="panel small"></div>
+  </aside>
+
+  <section>
+    <h2>Escenas</h2>
+    <div id="outline" class="panel"></div>
+  </section>
+
+  <section>
+    <h2>Escena</h2>
+    <div id="editor" class="panel">
+      <p class="empty">Abre un guion y elige una escena.</p>
+    </div>
+    <div class="actions">
+      <select id="template"></select>
+      <button id="btn-template" type="button">Aplicar plantilla</button>
+      <button id="btn-create" type="button">Nueva escena</button>
+      <button id="btn-history" type="button">Historial</button>
+    </div>
+    <div id="history" class="panel small"></div>
+  </section>
+</main>
+
+<footer><span id="status"></span></footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

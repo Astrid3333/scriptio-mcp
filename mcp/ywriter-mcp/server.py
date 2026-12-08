@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scriptio import history, safety  # noqa: E402
+from scriptio import commit, history, safety  # noqa: E402
 from scriptio import templates as templates_lib  # noqa: E402
 from yw7 import Yw7Error, Yw7Project  # noqa: E402
 
@@ -50,36 +50,17 @@ def _commit(
     action: str = "",
     author: str = "",
 ) -> dict:
-    """Respaldar y escribir de forma atomica."""
-    pre = safety.check_edit_preconditions(project.path, APP_NAMES)
-    if not pre.ok:
-        raise Yw7Error(
-            "Escritura cancelada. Motivos:\n- " + "\n- ".join(pre.problems)
+    """Respaldar y escribir de forma atomica.
+
+    El ciclo completo (precondiciones, respaldo, escritura atomica e
+    historial) vive en `scriptio.commit`, que tambien usa la interfaz web.
+    """
+    try:
+        out = commit.commit_bytes(
+            project.path, project.to_bytes(), action, author, APP_NAMES
         )
-    before = project.path.read_bytes()
-    data = project.to_bytes()
-    backup = safety.make_backup(project.path)
-    safety.atomic_write_bytes(project.path, data)
-    entry = history.append_entry(
-        project.path,
-        action=action,
-        author=history.detect_author(explicit=author),
-        before=before,
-        after=data,
-        backup=str(backup),
-    )
-    out = {
-        "ok": True,
-        "path": str(project.path),
-        "backup": str(backup),
-        "history": {
-            "ts": entry["ts"],
-            "author": entry["author"],
-            "action": entry["action"],
-            "added_lines": entry["added_lines"],
-            "removed_lines": entry["removed_lines"],
-        },
-    }
+    except commit.CommitError as exc:
+        raise Yw7Error(str(exc)) from exc
     out.update(result)
     return out
 
@@ -427,39 +408,8 @@ def yw_apply_template(
 
     La plantilla se anade al proyecto: no borra ni modifica lo que ya hay.
     """
-    try:
-        tpl = templates_lib.get_template(template)
-    except ValueError as exc:
-        raise Yw7Error(str(exc)) from exc
     project = _load(path)
-    created_chapters: list[str] = []
-    created_scenes: list[str] = []
-    for chapter in tpl.chapters:
-        chapter_result = project.create_chapter(chapter.title, chapter.desc)
-        chapter_id = chapter_result["chapter_id"]
-        created_chapters.append(chapter_id)
-        for scene in chapter.scenes:
-            result = project.create_scene(
-                scene.title,
-                content="",
-                chapter_id=chapter_id,
-            )
-            scene_id = result["scene_id"]
-            created_scenes.append(scene_id)
-            if scene.goal or scene.conflict or scene.outcome:
-                project.set_scene_metadata(
-                    scene_id,
-                    goal=scene.goal or None,
-                    conflict=scene.conflict or None,
-                    outcome=scene.outcome or None,
-                )
-    result = {
-        "template": tpl.name,
-        "chapters": created_chapters,
-        "scenes": created_scenes,
-        "chapter_count": len(created_chapters),
-        "scene_count": len(created_scenes),
-    }
+    result = project.apply_template(template)
     return _commit(path, project, result, "yw_apply_template", author)
 
 

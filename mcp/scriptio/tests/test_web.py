@@ -93,6 +93,38 @@ class WebAppTests(unittest.TestCase):
         names = [t["name"] for t in json.loads(payload)["templates"]]
         self.assertIn("tres_actos", names)
 
+    def test_saving_a_scene_applies_everything_in_one_write(self):
+        """Guardar una escena debe escribir titulo, texto, estado y metadatos.
+
+        La interfaz hacia tres peticiones seguidas; la proteccion que
+        rechaza los archivos modificados hace nada rechazaba la segunda, y
+        el guardado se quedaba a medias (solo el titulo).
+        """
+        status, body, _ctype = self._write(
+            "save_scene",
+            {
+                "scene_id": "1",
+                "title": "TITULO EDITADO",
+                "content": "Texto nuevo de la escena.",
+                "status": "Draft",
+                "goal": "Abrir la puerta",
+                "conflict": "La puerta esta cerrada",
+                "outcome": "Abre",
+                "tags": ["prueba"],
+                "campos_libres": {"Field1": "4"},
+            },
+        )
+        self.assertEqual(status, 200)
+        raw = self.script_path.read_text(encoding="utf-8", errors="replace")
+        self.assertIn("TITULO EDITADO", raw)
+        self.assertIn("Texto nuevo de la escena.", raw)
+        self.assertIn("Abrir la puerta", raw)
+        self.assertIn("La puerta esta cerrada", raw)
+        self.assertIn("Abre", raw)
+        self.assertIn("prueba", raw)
+        self.assertIn(">4<", raw)
+        self.assertIn("<Status>2</Status>", raw)
+
     def test_write_creates_backup_history_and_valid_file(self):
         _status, payload, _ = self._get("/api/project", path=str(self.script_path))
         scenes = json.loads(payload)["scenes"]
@@ -165,6 +197,38 @@ class HttpTests(unittest.TestCase):
 
     def url(self, path):
         return f"http://127.0.0.1:{self.port}{path}"
+
+    def test_the_ui_reads_the_fields_the_api_returns(self):
+        """Los nombres que lee el JS tienen que existir en la respuesta.
+
+        Los adapters devuelven "Title"/"AuthorName" (yWriter) y "words"
+        (los dos formatos); el JS leia "info.title" y "stats.word_count",
+        que no existen: el panel de informacion salia vacio. El test
+        comprueba las dos mitades a la vez (payload y JS).
+        """
+        url = self.url(f"/api/project?path={self.script_path}")
+        with urllib.request.urlopen(url, timeout=5) as response:
+            data = json.loads(response.read())
+        app_js = (MCP_DIR / "scriptio/static/app.js").read_text(encoding="utf-8")
+        self.assertIn("Title", data["info"])
+        self.assertIn("words", data["stats"])
+        self.assertIn("info.Title", app_js)
+        self.assertIn("stats.words", app_js)
+        with urllib.request.urlopen(self.url("/api/templates"), timeout=5) as response:
+            templates = json.loads(response.read())
+        self.assertIn("scenes", templates["templates"][0])
+        self.assertIn("template.scenes", app_js)
+
+    def test_the_ui_starts_in_the_directory_of_the_server(self):
+        """La interfaz no debe arrancar en el directorio actual.
+
+        Si el JS pone "." en el campo de directorio, la lista sale vacia
+        (el servidor lista su directorio base, no el suyo): el campo tiene
+        que tomar el directorio que devuelve la API.
+        """
+        app_js = (MCP_DIR / "scriptio/static/app.js").read_text(encoding="utf-8")
+        self.assertNotIn('$("dir").value = "."', app_js)
+        self.assertIn('$("dir").value = data.dir', app_js)
 
     def test_index_is_served(self):
         with urllib.request.urlopen(self.url("/"), timeout=5) as response:

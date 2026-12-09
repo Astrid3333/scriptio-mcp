@@ -148,6 +148,7 @@ class Yw7Script(BaseScript):
 
     def operations(self) -> list[str]:
         return [
+            "save_scene",
             "update_scene",
             "append_scene",
             "create_scene",
@@ -160,6 +161,28 @@ class Yw7Script(BaseScript):
         ]
 
     def apply(self, op: str, params: dict) -> dict:
+        if op == "save_scene":
+            # Una sola pasada en memoria y una sola escritura: hacer tres
+            # escrituras seguidas del mismo archivo choca con la proteccion
+            # que rechaza los archivos modificados hace nada (la segunda
+            # escritura seria rechazada por la primera).
+            scene_id = params["scene_id"]
+            self.project.update_scene(
+                scene_id,
+                title=params.get("title"),
+                desc=params.get("desc"),
+                content=params.get("content"),
+            )
+            self.project.set_scene_metadata(
+                scene_id,
+                goal=params.get("goal"),
+                conflict=params.get("conflict"),
+                outcome=params.get("outcome"),
+                tags=params.get("tags"),
+                status=params.get("status"),
+                campos_libres=params.get("campos_libres"),
+            )
+            return {"ok": True, "scene_id": scene_id}
         if op == "update_scene":
             return self.project.update_scene(
                 params["scene_id"],
@@ -281,6 +304,7 @@ class TrelbyAdapter(BaseScript):
 
     def operations(self) -> list[str]:
         return [
+            "save_scene",
             "update_scene",
             "append_scene",
             "create_scene",
@@ -296,6 +320,28 @@ class TrelbyAdapter(BaseScript):
             raise ScriptError(f"Identificador de escena invalido: {scene_id!r}") from exc
 
     def apply(self, op: str, params: dict) -> dict:
+        if op == "save_scene":
+            # Una sola escritura para toda la edicion de la escena (ver la
+            # nota en el adaptador de yWriter).
+            number = self._scene_number(params["scene_id"])
+            result = self.script.set_scene_heading(
+                number, params.get("title", "NEW SCENE")
+            )
+            if params.get("content") is not None:
+                body = self._scene_body_elements(number)
+                if body:
+                    self.script.update_element(
+                        body[0]["index"], params["content"].split("\n")
+                    )
+                    for extra in body[1:]:
+                        self.script.delete_element(extra["index"])
+                elif params["content"].strip():
+                    self.script.append_element(
+                        self._scene_element_index(number),
+                        params["content"],
+                        "action",
+                    )
+            return result
         if op == "update_scene":
             number = self._scene_number(params["scene_id"])
             result = self.script.set_scene_heading(

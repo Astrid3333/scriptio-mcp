@@ -81,12 +81,14 @@ async function openProject(path) {
 function renderInfo(data) {
   const info = data.info || {};
   const stats = data.stats || {};
+  // Los nombres de campo difieren entre formatos (.yw7 guarda "Title" y
+  // "AuthorName"; .trelby no tiene portada), asi que se aceptan ambos.
   const rows = [
     ["Tipo", data.kind],
-    ["Título", info.title || ""],
-    ["Autor", info.author || ""],
-    ["Escenas", stats.scene_count ?? (data.scenes || []).length],
-    ["Palabras", stats.word_count ?? ""],
+    ["Título", info.Title || info.title || ""],
+    ["Autor", info.AuthorName || info.author || ""],
+    ["Escenas", stats.scenes ?? stats.scene_count ?? (data.scenes || []).length],
+    ["Palabras", stats.words ?? stats.word_count ?? ""],
     ["Capítulos", (data.chapters || []).length],
     ["Personajes", (data.characters || []).length],
   ];
@@ -267,36 +269,28 @@ function collectRatings(ratings) {
 }
 
 async function saveScene(data) {
-  const params = { scene_id: state.scene.id };
+  // Una sola peticion: el servidor rechaza escribir un archivo que se acaba
+  // de modificar, asi que tres escrituras seguidas dejaban el guardado a
+  // medias (solo se guardaba el titulo).
+  const params = { scene_id: state.scene.id, title: data.title, content: data.content };
   if (state.kind === "yw7") {
-    params.title = data.title;
-    params.content = data.content;
-    await post({ op: "update_scene", path: state.path, params }).catch((err) => {
-      status(err.message, "error");
-      return null;
-    });
-    const metaParams = {
-      scene_id: state.scene.id,
-      goal: data.goal,
-      conflict: data.conflict,
-      outcome: data.outcome,
-      tags: data.tags ? data.tags.split(";").map((t) => t.trim()).filter(Boolean) : [],
-      campos_libres: collectRatings(data.ratings),
-    };
-    await post({ op: "set_metadata", path: state.path, params: metaParams });
-    await post({
-      op: "set_status",
-      path: state.path,
-      params: { scene_id: state.scene.id, status: data.status },
-    });
-  } else {
-    params.title = data.title;
-    params.content = data.content;
-    await post({ op: "update_scene", path: state.path, params });
+    params.goal = data.goal;
+    params.conflict = data.conflict;
+    params.outcome = data.outcome;
+    params.tags = data.tags
+      ? data.tags.split(";").map((t) => t.trim()).filter(Boolean)
+      : [];
+    params.campos_libres = collectRatings(data.ratings);
+    params.status = data.status;
   }
-  status("Guardado", "ok");
-  await openProject(state.path);
-  await openScene(state.scene.id);
+  try {
+    await post({ op: "save_scene", path: state.path, params });
+    status("Guardado", "ok");
+    await openProject(state.path);
+    await openScene(state.scene.id);
+  } catch (err) {
+    status(err.message, "error");
+  }
 }
 
 async function appendScene(text) {
@@ -338,7 +332,8 @@ async function loadTemplates() {
     data.templates.forEach((template) => {
       const option = document.createElement("option");
       option.value = template.name;
-      option.textContent = `${template.name} (${template.scene_count} escenas)`;
+      const count = template.scenes ?? template.scene_count ?? 0;
+      option.textContent = `${template.name} (${count} escenas)`;
       select.appendChild(option);
     });
   } catch (err) {
@@ -403,5 +398,16 @@ $("btn-open").onclick = () => openProject($("project").value.trim());
 $("btn-create").onclick = createScene;
 $("btn-template").onclick = applyTemplate;
 $("btn-history").onclick = loadHistory;
-$("dir").value = ".";
-listProjects();
+// El directorio inicial es el que tiene el servidor (--dir), no el
+// directorio actual desde el que se lanzo: si no, la lista saldria vacia.
+async function init() {
+  try {
+    const data = await api("/api/projects");
+    $("dir").value = data.dir || "";
+  } catch (err) {
+    status(err.message, "error");
+  }
+  await listProjects();
+}
+
+init();
